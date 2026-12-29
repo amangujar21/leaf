@@ -5,6 +5,8 @@ mod device;
 mod editor;
 mod library;
 mod reader;
+mod search;
+mod server;
 mod ui;
 use anyhow::{Context, Result};
 use std::{
@@ -62,6 +64,29 @@ fn run(start: Instant) -> Result<()> {
             );
         }
         Some("--settings") => convert::settings::show()?,
+        Some("server") => {
+            let mut bind = "127.0.0.1".to_string();
+            let mut port = 8080u16;
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].to_str() {
+                    Some("--port") if i + 1 < args.len() => {
+                        port = args[i + 1]
+                            .to_str()
+                            .context("Invalid port")?
+                            .parse()
+                            .context("Invalid port number")?;
+                        i += 2;
+                    }
+                    Some("--bind") if i + 1 < args.len() => {
+                        bind = args[i + 1].to_string_lossy().into_owned();
+                        i += 2;
+                    }
+                    _ => i += 1,
+                }
+            }
+            server::run_blocking(library::root()?, &bind, port)?;
+        }
         Some("sync") => {
             anyhow::ensure!(args.len() > 2, "Usage: sync EXISTING_DIRECTORY BOOK...");
             let books: Vec<_> = args[2..].iter().map(PathBuf::from).collect();

@@ -2,12 +2,15 @@
 
 Full manual for Leaf. See the [README](../README.md) for an overview and build steps.
 
-Run **Leaf.exe** to open the Calibre library configured in %APPDATA%\calibre\global.py.json. Set LEAF_LIBRARY to a folder containing metadata.db to use a different library. Leaf normally browses SQLite read-only, shows one row per format, and excludes ORIGINAL_ backups. Use Refresh after changes in Calibre.
+Run **Leaf.exe** to open the Calibre library configured in %APPDATA%\calibre\global.py.json (or your last selected library in Leaf). Set LEAF_LIBRARY to a folder containing metadata.db to override it. Leaf normally browses SQLite read-only, shows one row per book with all Calibre columns (Title, Author(s), Date, Size, Rating, Tags, Series, Publisher, Published, Formats), and excludes ORIGINAL_ backups. Use **Refresh** (F5) after changes in Calibre.
 
-- Type words to search title, authors, author sort name, format, tags, publisher, series and identifiers together. Enter opens the first result. Click column headers to sort. Double-click a row or use View.
-- Open file works without importing. The library starts a waiting Leaf process for the next book. Set LEAF_NO_PRELOAD=1 to disable it.
-- Convert books works on the selected file. Convert file picks an external source. Enter the target extension in the save dialog. Save to disk copies the original. Choose a new filename outside the managed library. No output is automatically added to Calibre.
-Use the left browser to filter by author, series, format, publisher or tag. **All books** clears both the category filter and the search. The right pane follows the selected book. Narrow windows hide the side panes. **Preferences** opens conversion settings.
+- Search supports full Calibre query syntax: plain words, quoted phrases, boolean operators (`AND`, `OR`, `NOT`, `-term`), parentheses, and field prefixes (`title:`, `author:`, `tag:`, `series:`, `publisher:`, `format:`, `rating:>=4`, `isbn:`, `identifiers:`, `comments:`, `cover:true`, `id:`, `size:>5`, `date:`, `pubdate:`, and `#custom:`). Use `=value` for exact matches and `true`/`false` for existence checks. Enter opens the first result. Click any column header to sort.
+- Use the left Tag Browser to filter by Authors, Series, Formats, Publishers, Rating, Tags or Identifiers, with book counts per item and multiple expanded groups. Shift-click excludes a term (`NOT`); Ctrl-click appends `AND`. The right Book Details pane shows the cover, metadata, identifiers, comments and a clickable path to open the book folder.
+- Right-click any book row for the context menu: View (or View specific format), Edit metadata, Convert books (into the library or to an external file), Save to disk, Open book folder, Similar books (by author, series, publisher or tag), and Remove books. Keyboard shortcuts: `V` View, `E` Edit, `C` Convert, `A` Add books, `S` Save to disk, `O` Open book folder, `Del` Remove, `Ctrl+F` or `/` Search, `Esc` Clear search, `F5` Refresh, `Ctrl+A` Select all.
+- Drag and drop one or more book files onto the library window to add them directly. **Add books** also supports multi-select.
+- Use **Library** on the toolbar to switch between known libraries, create a new empty library, add an empty (metadata-only) book, or run **Check library** integrity maintenance.
+- Use **Connect/share** to start or stop the built-in **Content server** (`http://127.0.0.1:8080`, with an OPDS 1.2 catalog at `/opds`) or sync selected books to a mounted drive or folder. You can also run it headless via `.\Leaf.exe server --port 8080 --bind 127.0.0.1`.
+- **Convert books** can convert selected books directly into the library (attaching the new format to each book's record) or export to an external file. **Save to disk** copies the original format outside the library. **Open file** reads a file without importing. **Preferences** opens conversion settings.
 
 **View** and double-click open Leaf’s own reader. No Calibre viewer executable is launched.
 
@@ -80,7 +83,8 @@ Leaf embeds the Windows WebView2 runtime for reflowable text and uses egui and H
 
 - Press Esc, right-click or click the top or bottom margin to show controls, laid out like Calibre's viewer. **Table of Contents** and **Go to** navigate sections. The arrow keys, Space, Page Up, Page Down and wheel turn pages. F11 toggles full screen. **Preferences** switches the colour scheme, default font and paged or flow mode.
 - **Search** or Ctrl+F searches reflowable text and extractable PDF text. Press Enter to search. Select a result to jump to its passage or PDF page. Results are limited to 500 passages. Scans and comics have no OCR.
-- **Bookmarks** saves a position with an optional note. **Font size** in the controls, or Ctrl with + and −, changes the text size. PDF and comic windows use **A−** and **A+** for zoom.
+- **Bookmarks** saves a position with an optional note. **Font size** in the controls, or Ctrl with + and −, changes the text size. PDF and comic windows use **A−** and **A+** (or Ctrl with + and −) for zoom.
+- Click an image in a reflowable book (or double-click a PDF/comic page) to open it in the image viewer. Use the mouse wheel, `+`/`−`, `Fit` (`0`), `1:1` (`1`), or double-click to zoom, drag or use arrow keys to pan, and press Esc or click outside to close.
 - On normal close Leaf saves position, preferences and bookmarks in %LOCALAPPDATA%\Leaf\Reading, keyed by canonical book path and file size. Moving or changing the file can start a new record. Old WebView2 positions are not imported. Changes are local to Leaf and do not update Calibre. When several windows open the same book, Leaf merges notes on close. The last window closed sets the local reading position and preferences.
 
 ### Reader compatibility

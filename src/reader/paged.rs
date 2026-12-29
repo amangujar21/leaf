@@ -82,7 +82,7 @@ fn column_breaks(css: &str) -> String {
 // Only the reader shell runs JavaScript. Book frames are sandboxed and
 // their CSS, fonts and images resolve against the publication manifest.
 fn serve(store: &mut Option<Publication>, path: &str) -> Response<std::borrow::Cow<'static, [u8]>> {
-    const SHELL: &str = "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; object-src 'none'; base-uri 'none'";
+    const SHELL: &str = "default-src 'self'; img-src 'self' data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; object-src 'none'; base-uri 'none'";
     const CHAPTER: &str = "default-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:; base-uri 'none'; form-action 'none'; script-src 'none'";
     let response = Response::builder().header("Cache-Control", "no-store");
     if path == "/" {
@@ -491,6 +491,12 @@ mod tests {
         }
         zip.finish()?;
         let mut store = Some(Publication::open(&path)?);
+        let shell = serve(&mut store, "/");
+        assert!(
+            shell.headers()["Content-Security-Policy"]
+                .to_str()?
+                .contains("img-src 'self' data:")
+        );
         let doc = serve(&mut store, "/book/text/a%201.xhtml");
         assert!(
             doc.headers()["Content-Security-Policy"]

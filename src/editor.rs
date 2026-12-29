@@ -155,9 +155,8 @@ impl Editor {
             fields.title = source
                 .as_deref()
                 .and_then(Path::file_stem)
-                .context("Choose a book")?
-                .to_string_lossy()
-                .into();
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "Unknown".into());
             fields.authors = "Unknown".into();
             fields.index = "1".into();
             if let Some(path) = source.as_ref()
@@ -265,6 +264,28 @@ impl Editor {
         }
         let mut pending = None;
         let mut import_dir = None;
+        if self.id.is_none() && self.source.is_none() {
+            let root = self.root.canonicalize()?;
+            let parent = root.join("Leaf");
+            fs::create_dir_all(&parent)?;
+            ensure!(
+                parent.canonicalize()?.starts_with(&root),
+                "Unsafe import folder"
+            );
+            let temp = tempfile::Builder::new()
+                .prefix("Book - ")
+                .suffix(&format!(" ({id})"))
+                .tempdir_in(parent)?;
+            let dir = format!(
+                "Leaf/{}",
+                temp.path()
+                    .file_name()
+                    .context("Missing folder")?
+                    .to_string_lossy()
+            );
+            import_dir = Some(temp);
+            tx.execute("UPDATE books SET path=? WHERE id=?", params![dir, id])?;
+        }
         if let Some(src) = &self.source {
             let fmt = crate::ext(src);
             ensure!(
@@ -813,6 +834,28 @@ impl eframe::App for Editor {
             });
         });
     }
+}
+
+pub fn import_file(root: &Path, src: &Path) -> Result<i64> {
+    let mut editor = Editor::open(root.to_path_buf(), vec![], Some(src.to_path_buf()))?;
+    editor.save()
+}
+
+pub fn attach_format(root: &Path, id: i64, src: &Path) -> Result<()> {
+    let mut editor = Editor::open(root.to_path_buf(), vec![id], Some(src.to_path_buf()))?;
+    editor.save()?;
+    Ok(())
+}
+
+pub fn add_empty_book(root: &Path, title: &str, authors: &str) -> Result<i64> {
+    let mut editor = Editor::open(root.to_path_buf(), vec![], None)?;
+    if !title.trim().is_empty() {
+        editor.fields.title = title.trim().to_string();
+    }
+    if !authors.trim().is_empty() {
+        editor.fields.authors = authors.trim().to_string();
+    }
+    editor.save()
 }
 
 pub fn run(root: PathBuf, ids: Vec<i64>, source: Option<PathBuf>) -> Result<()> {

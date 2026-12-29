@@ -15,6 +15,13 @@ pub const TOOLS: &[(usize, &str, &[u8])] = &[
         include_bytes!("../../assets/convert.png"),
     ),
     (2, "View", include_bytes!("../../assets/view.png")),
+    (4, "Save to disk", include_bytes!("../../assets/save.png")),
+    (
+        9,
+        "Connect/share",
+        include_bytes!("../../assets/connect_share.png"),
+    ),
+    (18, "Library", include_bytes!("../../assets/book.png")),
     (
         1,
         "Open file",
@@ -25,26 +32,32 @@ pub const TOOLS: &[(usize, &str, &[u8])] = &[
         "Refresh",
         include_bytes!("../../assets/view-refresh.png"),
     ),
-    (4, "Save to disk", include_bytes!("../../assets/save.png")),
-    (
-        9,
-        "Sync device",
-        include_bytes!("../../assets/connect_share.png"),
-    ),
-    (
-        6,
-        "Convert file",
-        include_bytes!("../../assets/convert.png"),
-    ),
     (13, "Preferences", include_bytes!("../../assets/config.png")),
 ];
-pub const GROUPS: [(&str, &[u8]); 5] = [
+
+pub const GROUPS: [(&str, &[u8]); 7] = [
     ("Authors", include_bytes!("../../assets/user_profile.png")),
     ("Series", include_bytes!("../../assets/series.png")),
     ("Formats", include_bytes!("../../assets/book.png")),
     ("Publishers", include_bytes!("../../assets/publisher.png")),
+    ("Rating", include_bytes!("../../assets/tags.png")),
     ("Tags", include_bytes!("../../assets/tags.png")),
+    ("Identifiers", include_bytes!("../../assets/document_open.png")),
 ];
+
+pub const COLUMNS: &[(&str, i32)] = &[
+    ("Title", 340),
+    ("Author(s)", 175),
+    ("Date", 92),
+    ("Size (MB)", 76),
+    ("Rating", 82),
+    ("Tags", 135),
+    ("Series", 135),
+    ("Publisher", 115),
+    ("Published", 92),
+    ("Formats", 95),
+];
+
 pub fn dark() -> bool {
     static DARK: OnceLock<bool> = OnceLock::new();
     *DARK.get_or_init(|| unsafe {
@@ -70,8 +83,15 @@ pub fn paper() -> u32 {
 pub fn ink() -> u32 {
     if dark() { 0xededed } else { 0x171717 }
 }
+pub fn muted() -> u32 {
+    if dark() { 0xa8a8a8 } else { 0x606060 }
+}
 pub fn blue() -> u32 {
     if dark() { 0xffbf79 } else { 0xb05000 }
+}
+pub fn gold() -> u32 {
+    // Win32 COLORREF is 0x00BBGGRR
+    if dark() { 0x30c8ff } else { 0x0088cc }
 }
 pub unsafe fn fill(dc: HDC, r: &RECT, c: u32) {
     SetDCBrushColor(dc, c);
@@ -151,7 +171,7 @@ pub unsafe fn layout(h: HWND, width: i32, height: i32) {
         MoveWindow(GetDlgItem(h, id), x, y, w.max(0), ht.max(0), 1);
     };
     let cols = (width / 102).clamp(1, TOOLS.len() as i32);
-    let step = (width / cols).min(110);
+    let step = (width / cols).min(114);
     for (i, (id, _, _)) in TOOLS.iter().enumerate() {
         let i = i as i32;
         place(*id as i32, i % cols * step, 2 + i / cols * 69, step - 1, 68);
@@ -163,21 +183,15 @@ pub unsafe fn layout(h: HWND, width: i32, height: i32) {
     place(16, width - 84, y, 79, 26);
     let y = y + 32;
     let left = if width >= 780 {
-        (width / 6).clamp(175, 248)
+        (width / 6).clamp(185, 255)
     } else {
         0
     };
-    let right = if width >= 960 { 245 } else { 0 };
+    let right = if width >= 960 { 265 } else { 0 };
     let mid = width - left - right - 10;
     place(17, 3, y, left - 6, height - y - 29);
     place(11, left + 4, y, mid, height - y - 29);
     place(19, width - right + 1, y, right - 5, height - y - 29);
-    SendMessageW(
-        GetDlgItem(h, 11),
-        LVM_SETCOLUMNWIDTH,
-        0,
-        (mid - 448).max(165) as isize,
-    );
     place(12, 8, height - 24, width - 105, 23);
     place(21, width - 92, height - 24, 90, 23);
 }
@@ -196,21 +210,20 @@ pub unsafe fn draw(d: &DRAWITEMSTRUCT, state: &State) {
         let Some((group, value)) = state.browser.get(d.itemID as usize) else {
             return;
         };
-        if let Some(value) = value {
-            r.left = 42;
-            text(dc, r, value, ink(), DT_SINGLELINE | DT_VCENTER);
+        if let Some((label, count)) = value {
+            r.left = 34;
+            r.right -= 6;
+            let text_str = format!("{label} ({count})");
+            let color = if *group == 4 { gold() } else { ink() };
+            text(dc, r, &text_str, color, DT_SINGLELINE | DT_VCENTER);
         } else {
-            let arrow = if state.expanded == Some(*group) {
-                "▼"
-            } else {
-                "▶"
-            };
+            let arrow = if state.expanded[*group] { "▼" } else { "▶" };
             r.left = 4;
             text(dc, r, arrow, ink(), DT_SINGLELINE | DT_VCENTER);
             if let Some(icon) = &state.icons[TOOLS.len() + group] {
-                icon.paint(dc, 30, r.top + 3);
+                icon.paint(dc, 28, r.top + 3);
             }
-            r.left = 45;
+            r.left = 43;
             text(
                 dc,
                 r,
@@ -224,26 +237,41 @@ pub unsafe fn draw(d: &DRAWITEMSTRUCT, state: &State) {
             return;
         };
         r.left = 8;
-        r.right -= 7;
+        r.right -= 8;
         if let Some(pic) = &state.cover {
-            pic.paint(dc, r.right / 2, 5);
+            pic.paint(dc, (r.left + r.right) / 2, 6);
             r.top = pic.height + 16;
+        } else {
+            r.top = 10;
         }
-        for (name, value) in [
-            ("", &row.title),
-            ("Authors", &row.author),
-            ("Formats", &row.format),
-            ("Series", &row.series),
-            ("Publisher", &row.publisher),
-            ("Tags", &row.tags),
-        ] {
+        let rating = crate::library::format_rating(row.rating).to_string();
+        let idents = row
+            .identifiers
+            .iter()
+            .map(|(k, v)| format!("{k}: {v}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let items: &[(&str, &str, u32)] = &[
+            ("", &row.title, ink()),
+            ("Authors", &row.author, blue()),
+            ("Formats", &row.formats_display, blue()),
+            ("Rating", &rating, gold()),
+            ("Series", &row.series_display, blue()),
+            ("Tags", &row.tags, blue()),
+            ("Publisher", &row.publisher, blue()),
+            ("Published", &row.pubdate, muted()),
+            ("Added", &row.timestamp, muted()),
+            ("Ids", &idents, muted()),
+            ("Path", "Click to open folder", blue()),
+        ];
+        for &(name, value, color) in items {
             if value.is_empty() {
                 continue;
             }
             let s = if name.is_empty() {
-                value.clone()
+                value.to_string()
             } else {
-                format!("{name}  {value}")
+                format!("{name}:  {value}")
             };
             let mut measure = r;
             DrawTextW(
@@ -253,24 +281,27 @@ pub unsafe fn draw(d: &DRAWITEMSTRUCT, state: &State) {
                 &mut measure,
                 DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX,
             );
-            text(
-                dc,
-                r,
-                &s,
-                if name.is_empty() { ink() } else { blue() },
-                DT_WORDBREAK,
-            );
-            r.top = measure.bottom + 9;
-            if r.top >= r.bottom {
-                break;
+            text(dc, r, &s, color, DT_WORDBREAK);
+            r.top = measure.bottom + 7;
+            if r.top >= r.bottom - 16 {
+                return;
             }
+        }
+        if !row.comments_plain.is_empty() && r.top < r.bottom - 20 {
+            r.top += 4;
+            text(dc, r, &row.comments_plain, ink(), DT_WORDBREAK);
         }
     } else if let Some(i) = TOOLS.iter().position(|t| t.0 == id) {
         if let Some(icon) = &state.icons[i] {
             icon.paint(dc, r.right / 2, 4);
         }
         r.top = 46;
-        text(dc, r, TOOLS[i].1, ink(), DT_CENTER | DT_SINGLELINE);
+        let label = if id == 9 && state.server_url.is_some() {
+            "Server: ON"
+        } else {
+            TOOLS[i].1
+        };
+        text(dc, r, label, ink(), DT_CENTER | DT_SINGLELINE);
         if d.itemState & ODS_FOCUS != 0 {
             DrawFocusRect(dc, &d.rcItem);
         }

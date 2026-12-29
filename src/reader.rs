@@ -22,6 +22,12 @@ struct Hit {
     block: usize,
     label: String,
 }
+struct ImageView {
+    href: String,
+    zoom: f32,
+    pan: egui::Vec2,
+    fit: bool,
+}
 struct Reader {
     book: Publication,
     section: Section,
@@ -49,6 +55,7 @@ struct Reader {
     end_on_load: bool,
     heights: Vec<f32>,
     layout: Option<(f32, f32, bool)>,
+    lightbox: Option<ImageView>,
 }
 impl Reader {
     fn go(&mut self, index: usize, offset: f32, remember: bool) {
@@ -61,6 +68,7 @@ impl Reader {
         self.message.clear();
         if index != self.state.place.index {
             self.textures.clear();
+            self.lightbox = None;
             self.layout = None;
             self.section = self.book.section(index).unwrap_or_else(|e| {
                 self.message = e.to_string();
@@ -298,7 +306,8 @@ impl Reader {
                     match texture {
                         Ok(tex) => {
                             let original = tex.size_vec2();
-                            let w = if self.section.blocks.len() == 1 {
+                            let single = self.section.blocks.len() == 1;
+                            let w = if single {
                                 width.min(
                                     (ui.clip_rect().height() - 42.).max(80.) * original.x
                                         / original.y,
@@ -307,10 +316,29 @@ impl Reader {
                             } else {
                                 width.min(original.x)
                             };
+                            let mut open_lb = false;
                             ui.horizontal(|ui| {
                                 ui.add_space(((width - w) * 0.5).max(0.) + 12.);
-                                ui.image((tex.id(), original * (w / original.x)));
+                                let resp = ui
+                                    .add(
+                                        egui::Image::new((tex.id(), original * (w / original.x)))
+                                            .sense(egui::Sense::click()),
+                                    )
+                                    .on_hover_cursor(egui::CursorIcon::ZoomIn);
+                                if (single && resp.double_clicked())
+                                    || (!single && resp.clicked())
+                                {
+                                    open_lb = true;
+                                }
                             });
+                            if open_lb {
+                                self.lightbox = Some(ImageView {
+                                    href: href.clone(),
+                                    zoom: 1.,
+                                    pan: egui::Vec2::ZERO,
+                                    fit: true,
+                                });
+                            }
                         }
                         Err(e) => {
                             ui.label(format!("{}  [{e}]", b.text));
@@ -423,6 +451,151 @@ impl Reader {
             self.navigate(i, &id)
         }
     }
+    fn show_lightbox(&mut self, ctx: &egui::Context) {
+        let Some(mut lb) = self.lightbox.take() else {
+            return;
+        };
+        let Some(Ok(tex)) = self.textures.get(&lb.href) else {
+            return;
+        };
+        let tex_id = tex.id();
+        let original = tex.size_vec2().max(egui::vec2(1., 1.));
+        let screen = ctx.content_rect();
+        let bar_h = 34.;
+        let stage = egui::Rect::from_min_max(
+            egui::pos2(screen.min.x, screen.min.y + bar_h),
+            screen.max,
+        );
+        let fit_zoom = ((stage.width() - 32.).max(1.) / original.x)
+            .min((stage.height() - 32.).max(1.) / original.y)
+            .min(8.);
+        let min_zoom = (fit_zoom * 0.5).min(0.1);
+        if lb.fit {
+            lb.zoom = fit_zoom;
+            lb.pan = egui::Vec2::ZERO;
+            lb.fit = false;
+        }
+        let mut close = ctx.input(|i| i.key_pressed(Key::Escape) || i.pointer.secondary_clicked());
+        let zoom_by = |lb: &mut ImageView, factor: f32, anchor: egui::Pos2| {
+            let next = (lb.zoom * factor).clamp(min_zoom, 16.);
+            let ratio = next / lb.zoom;
+            let rel = anchor - stage.center();
+            lb.pan = rel - (rel - lb.pan) * ratio;
+            lb.zoom = next;
+        };
+        if ctx.input(|i| i.key_pressed(Key::Plus) || i.key_pressed(Key::Equals)) {
+            zoom_by(&mut lb, 1.25, stage.center());
+        }
+        if ctx.input(|i| i.key_pressed(Key::Minus)) {
+            zoom_by(&mut lb, 1. / 1.25, stage.center());
+        }
+        if ctx.input(|i| i.key_pressed(Key::Num0)) {
+            lb.zoom = fit_zoom;
+            lb.pan = egui::Vec2::ZERO;
+        }
+        if ctx.input(|i| i.key_pressed(Key::Num1)) {
+            lb.zoom = 1.;
+            lb.pan = egui::Vec2::ZERO;
+        }
+        if ctx.input(|i| i.key_pressed(Key::ArrowLeft)) {
+            lb.pan.x += 60.;
+        }
+        if ctx.input(|i| i.key_pressed(Key::ArrowRight)) {
+            lb.pan.x -= 60.;
+        }
+        if ctx.input(|i| i.key_pressed(Key::ArrowUp)) {
+            lb.pan.y += 60.;
+        }
+        if ctx.input(|i| i.key_pressed(Key::ArrowDown)) {
+            lb.pan.y -= 60.;
+        }
+        egui::Area::new("lightbox".into())
+            .order(egui::Order::Foreground)
+            .fixed_pos(screen.min)
+            .show(ctx, |ui| {
+                ui.set_min_size(screen.size());
+                let painter = ui.painter();
+                painter.rect_filled(screen, 0., Color32::from_rgba_unmultiplied(0, 0, 0, 224));
+                let bar_rect = egui::Rect::from_min_max(
+                    screen.min,
+                    egui::pos2(screen.max.x, screen.min.y + bar_h),
+                );
+                painter.rect_filled(bar_rect, 0., ui.visuals().panel_fill);
+                ui.scope_builder(egui::UiBuilder::new().max_rect(bar_rect), |ui| {
+                    ui.horizontal_centered(|ui| {
+                        ui.add_space(10.);
+                        if ui.button("−").clicked() {
+                            zoom_by(&mut lb, 1. / 1.25, stage.center());
+                        }
+                        ui.label(format!("{:.0}%", lb.zoom * 100.));
+                        if ui.button("+").clicked() {
+                            zoom_by(&mut lb, 1.25, stage.center());
+                        }
+                        if ui.button("Fit").clicked() {
+                            lb.zoom = fit_zoom;
+                            lb.pan = egui::Vec2::ZERO;
+                        }
+                        if ui.button("1:1").clicked() {
+                            lb.zoom = 1.;
+                            lb.pan = egui::Vec2::ZERO;
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.add_space(10.);
+                            if ui.button("Close").clicked() {
+                                close = true;
+                            }
+                        });
+                    });
+                });
+                let resp = ui.allocate_rect(stage, egui::Sense::click_and_drag());
+                if resp.dragged() {
+                    lb.pan += resp.drag_delta();
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                } else if resp.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+                }
+                if resp.hovered() {
+                    let scroll_y = ui.input(|i| i.raw_scroll_delta.y);
+                    if scroll_y != 0. {
+                        let factor = if scroll_y > 0. { 1.2 } else { 1. / 1.2 };
+                        let pos = ui
+                            .input(|i| i.pointer.hover_pos())
+                            .unwrap_or_else(|| stage.center());
+                        zoom_by(&mut lb, factor, pos);
+                    }
+                }
+                if resp.double_clicked() {
+                    if (lb.zoom - fit_zoom).abs() < 0.01 {
+                        let pos = resp.interact_pointer_pos().unwrap_or_else(|| stage.center());
+                        let factor = (fit_zoom * 2.).max(1.) / lb.zoom;
+                        zoom_by(&mut lb, factor, pos);
+                    } else {
+                        lb.zoom = fit_zoom;
+                        lb.pan = egui::Vec2::ZERO;
+                    }
+                }
+                let img_rect =
+                    egui::Rect::from_center_size(stage.center() + lb.pan, original * lb.zoom);
+                if resp.clicked()
+                    && resp
+                        .interact_pointer_pos()
+                        .is_some_and(|p| !img_rect.contains(p))
+                {
+                    close = true;
+                }
+                let stage_painter = ui.painter_at(stage);
+                stage_painter.rect_filled(img_rect, 0., ui.visuals().panel_fill);
+                stage_painter.image(
+                    tex_id,
+                    img_rect,
+                    egui::Rect::from_min_max(egui::pos2(0., 0.), egui::pos2(1., 1.)),
+                    Color32::WHITE,
+                );
+            });
+        if !close {
+            self.lightbox = Some(lb);
+        }
+    }
 }
 impl eframe::App for Reader {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
@@ -444,16 +617,28 @@ impl eframe::App for Reader {
         });
         ctx.set_visuals(visuals);
         let index = self.state.place.index;
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, Key::F)) {
+        let in_lightbox = self.lightbox.is_some();
+        if !in_lightbox && ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, Key::F)) {
             self.panel = Some(Panel::Search);
             self.focus = true
         }
-        if ctx.input(|i| i.pointer.secondary_clicked() || i.key_pressed(Key::Escape)) {
-            if self.panel.take().is_none() {
-                self.controls = !self.controls;
+        if !in_lightbox {
+            if ctx.input_mut(|i| {
+                i.consume_key(egui::Modifiers::CTRL, Key::Plus)
+                    || i.consume_key(egui::Modifiers::CTRL, Key::Equals)
+            }) {
+                self.state.size = (self.state.size + 2.).min(80.);
+            }
+            if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, Key::Minus)) {
+                self.state.size = (self.state.size - 2.).max(8.);
+            }
+            if ctx.input(|i| i.pointer.secondary_clicked() || i.key_pressed(Key::Escape)) {
+                if self.panel.take().is_none() {
+                    self.controls = !self.controls;
+                }
             }
         }
-        if !ctx.wants_keyboard_input() {
+        if !in_lightbox && !ctx.wants_keyboard_input() {
             let delta = (self.page_height - self.state.size * 1.34).max(1.);
             if ctx.input(|i| {
                 i.key_pressed(Key::PageDown)
@@ -574,6 +759,7 @@ impl eframe::App for Reader {
         }
         self.step_search(ctx);
         egui::CentralPanel::default().show(ctx, |ui| self.reading(ui));
+        self.show_lightbox(ctx);
         if let Some(start) = self.bench {
             self.frames += 1;
             if self.frames == 2 {
@@ -757,6 +943,7 @@ pub fn run(path: Option<&Path>, mut start: Instant, test: bool) -> Result<()> {
         page_height: 0.,
         heights: vec![],
         layout: None,
+        lightbox: None,
     };
     let opts = eframe::NativeOptions {
         vsync: false,
