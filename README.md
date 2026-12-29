@@ -17,9 +17,15 @@ Leaf does not open DRM-protected books or KFX files.
 
 > **Before you edit a library:** close calibre and keep a backup. Leaf writes directly to calibre's database. Browsing and reading do not change your books.
 
+## Download
+
+Get `Leaf.exe` from the [latest release](https://github.com/amangujar21/leaf/releases/latest) and run it. There is nothing to install. The reader uses Microsoft's WebView2 runtime, which is already on most Windows PCs.
+
+The file is not code-signed, so Windows SmartScreen may warn you the first time. Choose **More info**, then **Run anyway**, if you trust it, or build it yourself.
+
 ## Build it
 
-You need Windows, current stable [Rust](https://rustup.rs) with the MSVC build tools, and the Windows SDK. The reader uses Microsoft's WebView2 runtime, which is already on most Windows PCs.
+You need Windows, current stable [Rust](https://rustup.rs) with the MSVC build tools, and the Windows SDK.
 
 ```powershell
 git clone https://github.com/amangujar21/leaf.git
