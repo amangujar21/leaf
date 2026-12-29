@@ -1,6 +1,6 @@
 [package]
 name = "leaf"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 description = "Windows library browser, e-book reader and converter for calibre libraries"
 license = "GPL-3.0-only"

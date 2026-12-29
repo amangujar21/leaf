@@ -7,10 +7,11 @@ use percent_encoding::percent_decode_str;
 use std::{
     io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
+        mpsc,
     },
     thread,
     time::Duration,
@@ -47,19 +48,8 @@ pub fn start(root: PathBuf, bind: &str, port: u16) -> Result<ServerHandle> {
     };
     let stop = Arc::new(AtomicBool::new(false));
     let stop_flag = Arc::clone(&stop);
-    let join = thread::spawn(move || {
-        for stream in listener.incoming() {
-            if stop_flag.load(Ordering::SeqCst) {
-                break;
-            }
-            if let Ok(stream) = stream {
-                let root = root.clone();
-                thread::spawn(move || {
-                    let _ = handle_client(stream, &root);
-                });
-            }
-        }
-    });
+    let catalog = Arc::new(Catalog::new(root)?);
+    let join = thread::spawn(move || serve(listener, catalog, stop_flag));
     Ok(ServerHandle {
         addr,
         stop,
@@ -71,21 +61,86 @@ pub fn run_blocking(root: PathBuf, bind: &str, port: u16) -> Result<()> {
     let listener = TcpListener::bind((bind, port))
         .with_context(|| format!("Cannot bind content server on {bind}:{port}"))?;
     let local = listener.local_addr()?;
-    println!(
-        "Leaf Content Server listening on http://{local}/ (OPDS: http://{local}/opds)"
+    println!("Leaf Content Server listening on http://{local}/ (OPDS: http://{local}/opds)");
+    serve(
+        listener,
+        Arc::new(Catalog::new(root)?),
+        Arc::new(AtomicBool::new(false)),
     );
-    for stream in listener.incoming() {
-        if let Ok(stream) = stream {
-            let root = root.clone();
-            thread::spawn(move || {
-                let _ = handle_client(stream, &root);
-            });
-        }
-    }
     Ok(())
 }
 
-fn handle_client(mut stream: TcpStream, root: &Path) -> Result<()> {
+// Keep one SQLite connection for data_version, which is meaningful only
+// between successive reads on the same connection (including WAL commits).
+struct Catalog {
+    root: PathBuf,
+    cache: Mutex<Cache>,
+}
+struct Cache {
+    db: rusqlite::Connection,
+    snapshot: Option<(i64, Arc<Vec<BookRow>>)>,
+}
+impl Catalog {
+    fn new(root: PathBuf) -> Result<Self> {
+        let db = rusqlite::Connection::open_with_flags(
+            root.join("metadata.db"),
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )?;
+        Ok(Self {
+            root,
+            cache: Mutex::new(Cache { db, snapshot: None }),
+        })
+    }
+    fn books(&self) -> Result<Arc<Vec<BookRow>>> {
+        let mut cache = self.cache.lock().unwrap_or_else(|p| p.into_inner());
+        let version = cache
+            .db
+            .query_row("PRAGMA data_version", [], |row| row.get::<_, i64>(0))?;
+        if let Some((old, books)) = &cache.snapshot
+            && *old == version
+            && !self.root.join(".leaf-pending.json").try_exists()?
+        {
+            return Ok(Arc::clone(books));
+        }
+        let books = Arc::new(library::load_books_from(&self.root)?);
+        cache.snapshot = Some((version, Arc::clone(&books)));
+        Ok(books)
+    }
+}
+
+fn serve(listener: TcpListener, catalog: Arc<Catalog>, stop: Arc<AtomicBool>) {
+    let (tx, rx) = mpsc::sync_channel::<TcpStream>(32);
+    let rx = Arc::new(Mutex::new(rx));
+    for _ in 0..8 {
+        let (rx, catalog, stop) = (rx.clone(), catalog.clone(), stop.clone());
+        thread::spawn(move || {
+            loop {
+                let request = rx.lock().unwrap().recv();
+                let Ok(stream) = request else { break };
+                if stop.load(Ordering::SeqCst) {
+                    break;
+                }
+                let _ = handle_client(stream, &catalog);
+            }
+        });
+    }
+    for stream in listener.incoming().flatten() {
+        if stop.load(Ordering::SeqCst) {
+            break;
+        }
+        if let Err(mpsc::TrySendError::Full(mut stream)) = tx.try_send(stream) {
+            let _ = stream.set_write_timeout(Some(Duration::from_millis(100)));
+            let _ = write_response(
+                &mut stream,
+                "503 Service Unavailable",
+                "text/plain",
+                b"Busy",
+            );
+        }
+    }
+}
+
+fn handle_client(mut stream: TcpStream, catalog: &Catalog) -> Result<()> {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
     let mut reader = BufReader::new(stream.try_clone()?);
@@ -105,13 +160,18 @@ fn handle_client(mut stream: TcpStream, root: &Path) -> Result<()> {
     let method = parts.next().unwrap_or("");
     let raw_target = parts.next().unwrap_or("/");
     if method != "GET" && method != "HEAD" {
-        return write_response(&mut stream, "405 Method Not Allowed", "text/plain", b"Method Not Allowed");
+        return write_response(
+            &mut stream,
+            "405 Method Not Allowed",
+            "text/plain",
+            b"Method Not Allowed",
+        );
     }
     let (path, query) = raw_target.split_once('?').unwrap_or((raw_target, ""));
     let params = parse_query(query);
 
-    if path == "/" {
-        let books = library::load_books_from(root)?;
+    if path == "/" || path == "/opds" {
+        let books = catalog.books()?;
         let q = params.get("q").map(String::as_str).unwrap_or("");
         let page: usize = params
             .get("page")
@@ -120,16 +180,16 @@ fn handle_client(mut stream: TcpStream, root: &Path) -> Result<()> {
             .max(1);
         let expr = search::parse(q);
         let filtered: Vec<&BookRow> = books.iter().filter(|b| expr.matches(b)).collect();
-        let html = render_index(&filtered, books.len(), q, page);
-        return write_response(&mut stream, "200 OK", "text/html; charset=utf-8", html.as_bytes());
-    }
-
-    if path == "/opds" {
-        let books = library::load_books_from(root)?;
-        let q = params.get("q").map(String::as_str).unwrap_or("");
-        let expr = search::parse(q);
-        let filtered: Vec<&BookRow> = books.iter().filter(|b| expr.matches(b)).collect();
-        let xml = render_opds(&filtered, q);
+        if path == "/" {
+            let html = render_index(&filtered, books.len(), q, page);
+            return write_response(
+                &mut stream,
+                "200 OK",
+                "text/html; charset=utf-8",
+                html.as_bytes(),
+            );
+        }
+        let xml = render_opds(&filtered, q, page);
         return write_response(
             &mut stream,
             "200 OK",
@@ -156,18 +216,28 @@ fn handle_client(mut stream: TcpStream, root: &Path) -> Result<()> {
     if let Some(id_str) = path.strip_prefix("/book/")
         && let Ok(id) = id_str.parse::<i64>()
     {
-        let books = library::load_books_from(root)?;
+        let books = catalog.books()?;
         if let Some(book) = books.iter().find(|b| b.id == id) {
             let html = render_book(book);
-            return write_response(&mut stream, "200 OK", "text/html; charset=utf-8", html.as_bytes());
+            return write_response(
+                &mut stream,
+                "200 OK",
+                "text/html; charset=utf-8",
+                html.as_bytes(),
+            );
         }
-        return write_response(&mut stream, "404 Not Found", "text/plain", b"Book not found");
+        return write_response(
+            &mut stream,
+            "404 Not Found",
+            "text/plain",
+            b"Book not found",
+        );
     }
 
     if let Some(id_str) = path.strip_prefix("/cover/")
         && let Ok(id) = id_str.parse::<i64>()
     {
-        let books = library::load_books_from(root)?;
+        let books = catalog.books()?;
         if let Some(book) = books.iter().find(|b| b.id == id) {
             let cover = book.cover_path();
             if let Ok(bytes) = std::fs::read(&cover) {
@@ -181,7 +251,7 @@ fn handle_client(mut stream: TcpStream, root: &Path) -> Result<()> {
         && let Some((id_str, fmt)) = rest.split_once('/')
         && let Ok(id) = id_str.parse::<i64>()
     {
-        let books = library::load_books_from(root)?;
+        let books = catalog.books()?;
         if let Some(book) = books.iter().find(|b| b.id == id)
             && let Some(file) = book
                 .formats
@@ -214,13 +284,23 @@ fn handle_client(mut stream: TcpStream, root: &Path) -> Result<()> {
             }
             return Ok(());
         }
-        return write_response(&mut stream, "404 Not Found", "text/plain", b"Format not found");
+        return write_response(
+            &mut stream,
+            "404 Not Found",
+            "text/plain",
+            b"Format not found",
+        );
     }
 
     write_response(&mut stream, "404 Not Found", "text/plain", b"Not Found")
 }
 
-fn write_response(stream: &mut TcpStream, status: &str, content_type: &str, body: &[u8]) -> Result<()> {
+fn write_response(
+    stream: &mut TcpStream,
+    status: &str,
+    content_type: &str,
+    body: &[u8],
+) -> Result<()> {
     let header = format!(
         "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         body.len()
@@ -300,13 +380,20 @@ fn render_index(books: &[&BookRow], total: usize, query: &str, page: usize) -> S
 
     let mut pager = String::new();
     if pages > 1 {
-        let enc_q = percent_encoding::utf8_percent_encode(query, percent_encoding::NON_ALPHANUMERIC);
+        let enc_q =
+            percent_encoding::utf8_percent_encode(query, percent_encoding::NON_ALPHANUMERIC);
         if page > 1 {
-            pager.push_str(&format!("<a href=\"/?q={enc_q}&page={}\">← Previous</a>", page - 1));
+            pager.push_str(&format!(
+                "<a href=\"/?q={enc_q}&page={}\">← Previous</a>",
+                page - 1
+            ));
         }
         pager.push_str(&format!("<span>Page {page} of {pages}</span>"));
         if page < pages {
-            pager.push_str(&format!("<a href=\"/?q={enc_q}&page={}\">Next →</a>", page + 1));
+            pager.push_str(&format!(
+                "<a href=\"/?q={enc_q}&page={}\">Next →</a>",
+                page + 1
+            ));
         }
     }
 
@@ -392,7 +479,10 @@ fn render_book(b: &BookRow) -> String {
     let comments = if b.comments_plain.is_empty() {
         String::new()
     } else {
-        format!("<div class=\"comments\">{}</div>", esc(&b.comments_plain).replace('\n', "<br>"))
+        format!(
+            "<div class=\"comments\">{}</div>",
+            esc(&b.comments_plain).replace('\n', "<br>")
+        )
     };
     format!(
         r#"<!doctype html>
@@ -436,9 +526,25 @@ td {{ padding:4px 0; }}
     )
 }
 
-fn render_opds(books: &[&BookRow], query: &str) -> String {
+fn render_opds(books: &[&BookRow], query: &str, page: usize) -> String {
+    const PAGE_SIZE: usize = 200;
+    let pages = books.len().div_ceil(PAGE_SIZE).max(1);
+    let page = page.clamp(1, pages);
+    let q = percent_encoding::utf8_percent_encode(query, percent_encoding::NON_ALPHANUMERIC);
+    let link = |rel: &str, n: usize| {
+        format!(
+            r#"<link rel="{rel}" href="/opds?page={n}&amp;q={q}" type="application/atom+xml;profile=opds-catalog"/>"#
+        )
+    };
+    let mut navigation = link("self", page);
+    if page > 1 {
+        navigation.push_str(&link("previous", page - 1));
+    }
+    if page < pages {
+        navigation.push_str(&link("next", page + 1));
+    }
     let mut entries = String::new();
-    for b in books.iter().take(200) {
+    for b in books.iter().skip((page - 1) * PAGE_SIZE).take(PAGE_SIZE) {
         let mut links = String::new();
         if b.has_cover {
             links.push_str(&format!(
@@ -465,7 +571,10 @@ fn render_opds(books: &[&BookRow], query: &str) -> String {
         let summary = if b.comments_plain.is_empty() {
             String::new()
         } else {
-            format!("<summary type=\"text\">{}</summary>", esc(&b.comments_plain))
+            format!(
+                "<summary type=\"text\">{}</summary>",
+                esc(&b.comments_plain)
+            )
         };
         entries.push_str(&format!(
             "<entry><id>urn:leaf:book:{}</id><title>{}</title>{authors}{summary}{links}</entry>\n",
@@ -484,7 +593,7 @@ fn render_opds(books: &[&BookRow], query: &str) -> String {
   <id>urn:leaf:opds:root</id>
   <title>Leaf Library</title>
   <subtitle>{subtitle}</subtitle>
-  <link rel="self" href="/opds" type="application/atom+xml;profile=opds-catalog"/>
+  {navigation}
   <link rel="start" href="/opds" type="application/atom+xml;profile=opds-catalog"/>
   <link rel="search" href="/opds/search.xml" type="application/opensearchdescription+xml"/>
   {entries}
@@ -509,7 +618,10 @@ mod tests {
 
         let get = |path: &str| -> Result<String> {
             let mut s = TcpStream::connect(&addr)?;
-            write!(s, "GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")?;
+            write!(
+                s,
+                "GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+            )?;
             let mut resp = String::new();
             s.read_to_string(&mut resp)?;
             Ok(resp)
@@ -519,11 +631,26 @@ mod tests {
         assert!(index.contains("200 OK") && index.contains("Sample"));
 
         let opds = get("/opds")?;
-        assert!(opds.contains("200 OK") && opds.contains("urn:leaf:book:") && opds.contains("Sample"));
+        assert!(
+            opds.contains("200 OK") && opds.contains("urn:leaf:book:") && opds.contains("Sample")
+        );
 
         let dl = get(&format!("/download/{id}/TXT"))?;
         assert!(dl.contains("200 OK") && dl.contains("Hello from Leaf server!"));
 
+        let catalog = Catalog::new(dir.path().to_owned())?;
+        let first = catalog.books()?;
+        assert!(Arc::ptr_eq(&first, &catalog.books()?));
+        let rows = vec![&first[0]; 201];
+        let one = render_opds(&rows, "a & b", 1);
+        assert_eq!(one.matches("<entry>").count(), 200);
+        assert!(one.contains(r#"rel="next" href="/opds?page=2&amp;q=a%20%26%20b""#));
+        let two = render_opds(&rows, "a & b", 2);
+        assert_eq!(two.matches("<entry>").count(), 1);
+        assert!(two.contains(r#"rel="previous""#) && !two.contains(r#"rel="next""#));
+        crate::editor::add_empty_book(dir.path(), "Another", "Jane Doe")?;
+        assert_eq!(catalog.books()?.len(), 2);
+        assert!(get("/opds")?.contains("Another"));
         handle.stop();
         Ok(())
     }

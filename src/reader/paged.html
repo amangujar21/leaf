@@ -81,10 +81,44 @@ onunhandledrejection=e=>fail(e.reason)
 let book,s,idx,page=0,total=1,doc,win,flow=false,busy=true,timer,style,query='',trail=[],ahead=[],marks,loaded=false,step=1,limit=0,cover=false,weights,sized,full=false,clock
 const tick=()=>new Promise(resolve=>requestAnimationFrame(resolve))
 const url=p=>'/book/'+p.split('/').map(encodeURIComponent).join('/')
-const place=()=>({index:idx,offset:flow?win.scrollY:page*frame.clientHeight})
+// A DOM text position survives changes in column count, font size and mode.
+// Image-only pages fall back to the fraction of the scrollable chapter.
+function place(){
+ const fraction=limit>0?(flow?win.scrollY:win.scrollX)/limit:0
+ const anchor={path:[],character:0,fraction,inset:0}
+ for(const y of [2,18,40]){
+  const r=doc.caretRangeFromPoint?.(8,y)
+  if(!r||r.startContainer.nodeType!==3||!doc.body.contains(r.startContainer))continue
+  const rect=r.getBoundingClientRect()
+  if(!rect.height||rect.top>60||rect.bottom<0||rect.left<0||rect.left>=frame.clientWidth)continue
+  for(let node=r.startContainer;node!==doc.body;node=node.parentNode)
+   anchor.path.unshift(Array.prototype.indexOf.call(node.parentNode.childNodes,node))
+  anchor.character=r.startOffset
+  anchor.inset=rect.top/frame.clientHeight
+  break
+ }
+ return {index:idx,offset:flow?win.scrollY:page*frame.clientHeight,anchor}
+}
+function restore(a){
+ if(!a)return
+ let node=doc.body
+ for(const n of a.path)node=node?.childNodes[n]
+ if(node?.nodeType===3&&a.character<=node.length){
+  const r=doc.createRange()
+  r.setStart(node,a.character);r.collapse(true)
+  const rect=r.getBoundingClientRect()
+  if(rect.height){
+   if(flow)win.scrollBy(0,rect.top-a.inset*frame.clientHeight)
+   else jump(rect)
+   return
+  }
+ }
+ if(flow)win.scrollTo(0,a.fraction*limit)
+ else show(Math.round(a.fraction*(total-1)))
+}
 function openBook(data){
  book=data;s=data.state;marks=s.marks
- go(s.place.index,s.place.offset)
+ flow=!!s.flow;go(s.place.index,s.place)
 }
 function go(i,offset=0,anchor='',needle=''){
  if(i<0||i>=book.paths.length)return
@@ -120,11 +154,18 @@ function go(i,offset=0,anchor='',needle=''){
      else if(e.clientX>frame.clientWidth*.85)turn(1)
     }
   })
-  await layout(offset)
+  await layout(offset?.offset??offset)
+  restore(offset?.anchor)
   if(anchor){let el=doc.getElementById(anchor)||doc.getElementsByName(anchor)[0];if(el)jump(el.getBoundingClientRect())}
   if(needle){
+   frame.style.visibility='visible'
    win.getSelection().removeAllRanges()
-   if(win.find(needle,false,false,true)){
+   let found=false
+   for(let n=0;n<=needle.occurrence;n++){
+    found=win.find(needle.text,false,false,false)
+    if(!found)break
+   }
+   if(found){
     const sel=win.getSelection();if(sel.rangeCount)jump(sel.getRangeAt(0).getBoundingClientRect())
    }
   }
@@ -249,7 +290,7 @@ function percent(){
 function report(){
  if(busy)return
  if(weights)$('progress').textContent=Math.round(percent())+'%'
- send('position',{place:place(),size:s.size,dark:s.dark,serif:s.serif})
+ send('position',{place:place(),flow,size:s.size,dark:s.dark,serif:s.serif})
 }
 function turn(d){
  if(busy)return
@@ -407,7 +448,7 @@ document.querySelector('header').onclick=document.querySelector('footer').onclic
 menu.onclick=e=>{if(e.target===menu)close()}
 function leave(){trail.push(place());ahead=[]}
 function visit(i,offset=0,id='',needle=''){leave();close();go(i,offset,id,needle)}
-function retrace(from,to){const p=from.pop();if(p){to.push(place());close();go(p.index,p.offset)}else close()}
+function retrace(from,to){const p=from.pop();if(p){to.push(place());close();go(p.index,p)}else close()}
 function el(tag,...kids){const e=document.createElement(tag);e.append(...kids);return e}
 function icon(name){
  const ns='http://www.w3.org/2000/svg',e=document.createElementNS(ns,'svg'),u=document.createElementNS(ns,'use')
@@ -468,7 +509,7 @@ function preferences(){
  entry(list,'Default font',()=>{s.serif=!s.serif;reflow().then(preferences)},s.serif?'Times New Roman':'Arial')
  entry(list,'Page layout',async()=>{
   if(busy)return
-  const offset=place().offset;busy=true;flow=!flow;await layout(offset);busy=false;report();preferences()
+  await reflow(!flow);preferences()
  },flow?'Flow mode: text scrolls continuously':'Paged mode: text is split into screens')
 }
 function sizes(){
@@ -496,14 +537,15 @@ function search(){
 function results(hits){
  const list=search()
  if(!hits.length)entry(list,'No matches',()=>{})
- for(const [i,t] of hits)entry(list,t,()=>visit(i,0,'',query),chapter(i))
+ const text=query
+ for(const [i,occurrence,t] of hits)entry(list,t,()=>visit(i,0,'',{text,occurrence}),chapter(i))
 }
 function showMarks(data){
  marks=data
  const list=panel('Bookmarks')
  entry(list,'Bookmark this page',()=>send('mark'))
  marks.forEach((m,i)=>{
-  entry(list,chapter(m.place.index),()=>visit(m.place.index,m.place.offset))
+  entry(list,chapter(m.place.index),()=>visit(m.place.index,m.place))
   const note=el('textarea'),drop=el('a','Remove'),e=el('div',note,drop)
   note.placeholder='Add a note';note.value=m.note;drop.className='push';e.className='row'
   note.oninput=()=>{m.note=note.value;send('note',{i,note:m.note})}
@@ -511,12 +553,11 @@ function showMarks(data){
   list.querySelector('ul').append(e)
  })
 }
-async function reflow(){
+async function reflow(nextFlow=flow){
  if(busy||!doc)return
- const fraction=place().offset/frame.clientHeight/total
- busy=true;await layout(0)
- if(flow)win.scrollTo(0,fraction*total*frame.clientHeight)
- else show(Math.round(fraction*total))
+ const saved=place()
+ busy=true;flow=nextFlow;await layout(0)
+ restore(saved.anchor)
  busy=false;report()
 }
 async function resize(size){

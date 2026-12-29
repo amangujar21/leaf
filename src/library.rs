@@ -61,7 +61,11 @@ impl BookRow {
             "EPUB", "AZW3", "MOBI", "PDF", "CBZ", "DOCX", "ODT", "FB2", "HTML", "TXT",
         ];
         for wanted in PREF {
-            if let Some(f) = self.formats.iter().find(|f| f.format.eq_ignore_ascii_case(wanted)) {
+            if let Some(f) = self
+                .formats
+                .iter()
+                .find(|f| f.format.eq_ignore_ascii_case(wanted))
+            {
                 return Some(&f.path);
             }
         }
@@ -74,14 +78,19 @@ impl BookRow {
 }
 
 pub fn format_rating(rating: i64) -> &'static str {
-    match (rating.clamp(0, 10) + 1) / 2 {
-        0 => "",
-        1 => "★",
-        2 => "★★",
-        3 => "★★★",
-        4 => "★★★★",
-        _ => "★★★★★",
-    }
+    [
+        "",
+        "½",
+        "★",
+        "★½",
+        "★★",
+        "★★½",
+        "★★★",
+        "★★★½",
+        "★★★★",
+        "★★★★½",
+        "★★★★★",
+    ][rating.clamp(0, 10) as usize]
 }
 
 pub fn format_series(series: &str, index: f64) -> String {
@@ -128,7 +137,10 @@ pub fn strip_html(html: &str) -> String {
                 in_tag = false;
                 reading_name = false;
                 let t = tag_name.trim_start_matches('/').to_ascii_lowercase();
-                if matches!(t.as_str(), "p" | "br" | "div" | "li" | "h1" | "h2" | "h3" | "h4") {
+                if matches!(
+                    t.as_str(),
+                    "p" | "br" | "div" | "li" | "h1" | "h2" | "h3" | "h4"
+                ) {
                     if !out.ends_with('\n') && !out.is_empty() {
                         out.push('\n');
                     }
@@ -287,138 +299,16 @@ pub fn create_empty_library(dir: &Path) -> Result<()> {
         "A library already exists at {}",
         dir.display()
     );
-    let db = Connection::open(&db_path)?;
-    db.execute_batch(
-        "
-        PRAGMA user_version = 27;
-        CREATE TABLE books(
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            title TEXT NOT NULL DEFAULT 'Unknown' COLLATE NOCASE,
-            sort TEXT COLLATE NOCASE,
-            timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            pubdate TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            series_index REAL NOT NULL DEFAULT 1.0,
-            author_sort TEXT COLLATE NOCASE,
-            isbn TEXT DEFAULT '' COLLATE NOCASE,
-            lccn TEXT DEFAULT '' COLLATE NOCASE,
-            path TEXT NOT NULL DEFAULT '',
-            flags INTEGER NOT NULL DEFAULT 1,
-            uuid TEXT,
-            has_cover BOOL DEFAULT 0,
-            last_modified TIMESTAMP NOT NULL DEFAULT '2000-01-01 00:00:00+00:00'
-        );
-        CREATE TABLE authors(
-            id INTEGER PRIMARY KEY,
-            name TEXT NOT NULL COLLATE NOCASE,
-            sort TEXT COLLATE NOCASE,
-            link TEXT NOT NULL DEFAULT '',
-            UNIQUE(name)
-        );
-        CREATE TABLE books_authors_link(
-            id INTEGER PRIMARY KEY,
-            book INTEGER NOT NULL,
-            author INTEGER NOT NULL,
-            UNIQUE(book, author)
-        );
-        CREATE TABLE tags(
-            id INTEGER PRIMARY KEY,
-            name TEXT NOT NULL COLLATE NOCASE,
-            UNIQUE(name)
-        );
-        CREATE TABLE books_tags_link(
-            id INTEGER PRIMARY KEY,
-            book INTEGER NOT NULL,
-            tag INTEGER NOT NULL,
-            UNIQUE(book, tag)
-        );
-        CREATE TABLE publishers(
-            id INTEGER PRIMARY KEY,
-            name TEXT NOT NULL COLLATE NOCASE,
-            sort TEXT COLLATE NOCASE,
-            UNIQUE(name)
-        );
-        CREATE TABLE books_publishers_link(
-            id INTEGER PRIMARY KEY,
-            book INTEGER NOT NULL,
-            publisher INTEGER NOT NULL,
-            UNIQUE(book, publisher)
-        );
-        CREATE TABLE series(
-            id INTEGER PRIMARY KEY,
-            name TEXT NOT NULL COLLATE NOCASE,
-            sort TEXT COLLATE NOCASE,
-            UNIQUE(name)
-        );
-        CREATE TABLE books_series_link(
-            id INTEGER PRIMARY KEY,
-            book INTEGER NOT NULL,
-            series INTEGER NOT NULL,
-            UNIQUE(book, series)
-        );
-        CREATE TABLE ratings(
-            id INTEGER PRIMARY KEY,
-            rating INTEGER CHECK(rating > -1 AND rating < 11),
-            UNIQUE(rating)
-        );
-        CREATE TABLE books_ratings_link(
-            id INTEGER PRIMARY KEY,
-            book INTEGER NOT NULL,
-            rating INTEGER NOT NULL,
-            UNIQUE(book, rating)
-        );
-        CREATE TABLE comments(
-            id INTEGER PRIMARY KEY,
-            book INTEGER NOT NULL,
-            text TEXT NOT NULL COLLATE NOCASE,
-            UNIQUE(book)
-        );
-        CREATE TABLE identifiers(
-            id INTEGER PRIMARY KEY,
-            book INTEGER NOT NULL,
-            type TEXT NOT NULL DEFAULT 'isbn' COLLATE NOCASE,
-            val TEXT NOT NULL COLLATE NOCASE,
-            UNIQUE(book, type)
-        );
-        CREATE TABLE data(
-            id INTEGER PRIMARY KEY,
-            book INTEGER NOT NULL,
-            format TEXT NOT NULL COLLATE NOCASE,
-            uncompressed_size INTEGER NOT NULL,
-            name TEXT NOT NULL,
-            UNIQUE(book, format)
-        );
-        CREATE TABLE custom_columns(
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            label TEXT NOT NULL,
-            name TEXT NOT NULL,
-            datatype TEXT NOT NULL,
-            mark_for_delete BOOL DEFAULT 0 NOT NULL,
-            editable BOOL DEFAULT 1 NOT NULL,
-            display TEXT DEFAULT '{}' NOT NULL,
-            is_multiple BOOL DEFAULT 0 NOT NULL,
-            normalized BOOL NOT NULL,
-            UNIQUE(label)
-        );
-        CREATE TABLE metadata_dirtied(id INTEGER PRIMARY KEY, book INTEGER NOT NULL, UNIQUE(book));
-        CREATE TABLE annotations_dirtied(id INTEGER PRIMARY KEY, book INTEGER NOT NULL, UNIQUE(book));
-        CREATE TABLE library_id(id INTEGER PRIMARY KEY, uuid TEXT NOT NULL, UNIQUE(uuid));
-        CREATE TABLE preferences(id INTEGER PRIMARY KEY, key TEXT NOT NULL, val TEXT NOT NULL, UNIQUE(key));
-        CREATE TRIGGER books_delete_trg AFTER DELETE ON books BEGIN
-            DELETE FROM books_authors_link WHERE book=OLD.id;
-            DELETE FROM books_publishers_link WHERE book=OLD.id;
-            DELETE FROM books_ratings_link WHERE book=OLD.id;
-            DELETE FROM books_series_link WHERE book=OLD.id;
-            DELETE FROM books_tags_link WHERE book=OLD.id;
-            DELETE FROM data WHERE book=OLD.id;
-            DELETE FROM comments WHERE book=OLD.id;
-            DELETE FROM identifiers WHERE book=OLD.id;
-        END;
-        ",
-    )?;
+    // Publish only a complete database, without replacing a concurrent creator.
+    let tmp = tempfile::NamedTempFile::new_in(dir)?;
+    let db = Connection::open(tmp.path())?;
+    db.execute_batch(include_str!("calibre.sql"))?;
     db.execute(
         "INSERT INTO library_id(uuid) VALUES(?)",
         [uuid::Uuid::new_v4().to_string()],
     )?;
+    db.close().map_err(|(_, e)| e)?;
+    tmp.persist_noclobber(db_path)?;
     Ok(())
 }
 
@@ -504,10 +394,9 @@ pub fn check_library(root: &Path) -> Result<LibraryCheck> {
         }
         for f in &b.formats {
             if !f.path.is_file() {
-                report.missing_formats.push(format!(
-                    "#{} {} [{}]",
-                    b.id, b.title, f.format
-                ));
+                report
+                    .missing_formats
+                    .push(format!("#{} {} [{}]", b.id, b.title, f.format));
             }
         }
         if b.has_cover && !b.cover_path().is_file() {
@@ -546,7 +435,11 @@ pub fn load_books_from(root: &Path) -> Result<Vec<BookRow>> {
         "SELECT id,label,normalized FROM custom_columns WHERE NOT mark_for_delete AND datatype!='composite'",
     )?;
     for item in definitions.query_map([], |r| {
-        Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, bool>(2)?))
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, bool>(2)?,
+        ))
     })? {
         let (n, label, normalized) = item?;
         let key = format!("#{}", label.to_ascii_lowercase());
@@ -587,11 +480,10 @@ pub fn load_books_from(root: &Path) -> Result<Vec<BookRow>> {
         )?;
         let mut frows = fstmt.query([])?;
         while let Some(r) = frows.next()? {
-            formats_by_book.entry(r.get(0)?).or_default().push((
-                r.get(1)?,
-                r.get(2)?,
-                r.get(3)?,
-            ));
+            formats_by_book
+                .entry(r.get(0)?)
+                .or_default()
+                .push((r.get(1)?, r.get(2)?, r.get(3)?));
         }
     }
 
@@ -818,6 +710,33 @@ mod tests {
         std::fs::remove_file(&books[0].formats[0].path)?;
         let check = check_library(dir.path())?;
         assert_eq!(check.missing_formats.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires calibredb"]
+    fn calibre_reads_leaf_library() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        create_empty_library(dir.path())?;
+        crate::editor::add_empty_book(dir.path(), "The Example", "Jane Doe")?;
+        let db = Connection::open(dir.path().join("metadata.db"))?;
+        let (sort, uuid): (String, String) =
+            db.query_row("SELECT sort, uuid FROM books", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })?;
+        assert_eq!(sort, "Example, The");
+        uuid::Uuid::parse_str(&uuid)?;
+        drop(db);
+        let result = std::process::Command::new("calibredb")
+            .args(["list", "--for-machine", "--with-library"])
+            .arg(dir.path())
+            .output()?;
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert!(String::from_utf8_lossy(&result.stdout).contains("The Example"));
         Ok(())
     }
 }

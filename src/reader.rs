@@ -75,7 +75,7 @@ impl Reader {
                 Section::default()
             });
         }
-        self.state.place = Place { index, offset };
+        self.state.place = Place { index, offset, anchor: None };
         self.restore = Some(offset);
         self.jump = None;
     }
@@ -325,8 +325,9 @@ impl Reader {
                                             .sense(egui::Sense::click()),
                                     )
                                     .on_hover_cursor(egui::CursorIcon::ZoomIn);
-                                if (single && resp.double_clicked())
-                                    || (!single && resp.clicked())
+                                let fixed = matches!(self.book.source, source::Source::Pdf(_) | source::Source::Comic(..));
+                                if (fixed && resp.double_clicked())
+                                    || (!fixed && resp.clicked())
                                 {
                                     open_lb = true;
                                 }
@@ -952,6 +953,7 @@ pub fn run(path: Option<&Path>, mut start: Instant, test: bool) -> Result<()> {
                 eframe::icon_data::from_png_bytes(include_bytes!("../assets/viewer.png")).unwrap(),
             )
             .with_inner_size([1050., 680.])
+            .with_active(true)
             .with_maximized(true)
             .with_min_inner_size([500., 350.]),
         ..Default::default()

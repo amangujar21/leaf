@@ -21,7 +21,9 @@ pub enum Expr {
 }
 
 pub fn quote_value(v: &str) -> String {
-    if v.chars().any(|c| c.is_whitespace() || matches!(c, '(' | ')' | '"')) {
+    if v.chars()
+        .any(|c| c.is_whitespace() || matches!(c, '(' | ')' | '"'))
+    {
         format!("\"{}\"", v.replace('"', "\\\""))
     } else {
         v.to_string()
@@ -323,8 +325,7 @@ fn match_field(book: &BookRow, field: &str, value: &str) -> bool {
                     || match_text(&book.author, value)
                     || match_text(&book.author_sort, value)
             } else {
-                match_list(&book.authors_list, value)
-                    || match_text(&book.author_sort, value)
+                match_list(&book.authors_list, value) || match_text(&book.author_sort, value)
             }
         }
         "tag" | "tags" => match_list(&book.tags_list, value),
@@ -347,8 +348,8 @@ fn match_field(book: &BookRow, field: &str, value: &str) -> bool {
             if value.eq_ignore_ascii_case("false") {
                 return book.rating == 0;
             }
-            let stars = (book.rating.clamp(0, 10) + 1) / 2;
-            compare_num(stars as f64, value).unwrap_or(false)
+            let stars = book.rating.clamp(0, 10) as f64 / 2.0;
+            compare_num(stars, value).unwrap_or(false)
         }
         "isbn" => match_text(&book.isbn, value),
         "identifier" | "identifiers" => {
@@ -395,6 +396,10 @@ fn match_field(book: &BookRow, field: &str, value: &str) -> bool {
         },
         _ => book.search.contains(&value.to_lowercase()),
     }
+}
+
+pub fn and_filter(current: &str, term: &str) -> String {
+    format!("({}) AND {term}", current.trim())
 }
 
 #[cfg(test)]
@@ -451,7 +456,12 @@ mod tests {
 
     #[test]
     fn calibre_search_queries() {
-        let b = sample_book();
+        let mut b = sample_book();
+        assert!(!parse(&and_filter("tag:classic OR author:rowling", "format:mobi")).matches(&b));
+        b.rating = 7;
+        assert!(!parse("rating:>=4").matches(&b));
+        assert!(parse("rating:=3.5").matches(&b));
+        b.rating = 10;
         assert!(parse("").matches(&b));
         assert!(parse("tolkien fellowship").matches(&b));
         assert!(parse(r#"author:"J. R. R. Tolkien" AND tag:=fantasy"#).matches(&b));

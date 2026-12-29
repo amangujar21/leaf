@@ -1,5 +1,9 @@
 #![allow(unsafe_op_in_unsafe_fn)]
 mod chrome;
+mod commands;
+mod jobs;
+mod library_menu;
+mod window;
 use crate::{
     library::{self, BookRow},
     search,
@@ -7,6 +11,8 @@ use crate::{
 };
 use anyhow::{Result, ensure};
 use chrome::*;
+use jobs::*;
+use library_menu::library_menu;
 use std::{
     collections::{BTreeMap, BTreeSet},
     os::windows::ffi::{OsStrExt, OsStringExt},
@@ -14,6 +20,7 @@ use std::{
     ptr::{null, null_mut},
     time::Instant,
 };
+use window::*;
 use windows_sys::{
     Win32::{
         Foundation::*,
@@ -118,217 +125,27 @@ fn facet_values(row: &BookRow, group: usize) -> Vec<String> {
     }
 }
 
+fn facet_stars(value: &str) -> usize {
+    value.chars().count() * 2 - usize::from(value.ends_with('\u{bd}'))
+}
+
+#[test]
+fn half_star_facet() {
+    for rating in 1..=10 {
+        assert_eq!(facet_stars(library::format_rating(rating)), rating as usize);
+    }
+    assert_eq!(facet_query(4, library::format_rating(7)), "rating:=3.5");
+}
+
 fn facet_query(group: usize, value: &str) -> String {
     match group {
         0 => format!("authors:{}", search::quote_value(&format!("={value}"))),
         1 => format!("series:{}", search::quote_value(&format!("={value}"))),
         2 => format!("formats:{}", search::quote_value(&format!("={value}"))),
         3 => format!("publisher:{}", search::quote_value(&format!("={value}"))),
-        4 => {
-            let stars = value.chars().count();
-            format!("rating:={stars}")
-        }
+        4 => format!("rating:={}", facet_stars(value) as f64 / 2.0),
         5 => format!("tags:{}", search::quote_value(&format!("={value}"))),
         _ => format!("identifiers:{}", search::quote_value(&format!("={value}"))),
-    }
-}
-
-unsafe fn browser(h: HWND, state: &mut State) {
-    let list = GetDlgItem(h, 17);
-    SendMessageW(list, WM_SETREDRAW, 0, 0);
-    SendMessageW(list, LB_RESETCONTENT, 0, 0);
-    state.browser.clear();
-    for g in 0..GROUPS.len() {
-        state.browser.push((g, None));
-        if state.expanded[g] {
-            state
-                .browser
-                .extend(state.facets[g].iter().cloned().map(|v| (g, Some(v))));
-        }
-    }
-    for _ in &state.browser {
-        SendMessageW(list, LB_ADDSTRING, 0, 0);
-    }
-    SendMessageW(list, WM_SETREDRAW, 1, 0);
-    InvalidateRect(list, null(), 1);
-}
-
-unsafe fn update_column_headers(list: HWND, sort: usize, desc: bool) {
-    for (i, (label, _)) in COLUMNS.iter().enumerate() {
-        let text = if i == sort {
-            format!("{label} {}", if desc { "▼" } else { "▲" })
-        } else {
-            (*label).to_string()
-        };
-        let mut wtext = wide(&text);
-        let col = LVCOLUMNW {
-            mask: LVCF_TEXT,
-            pszText: wtext.as_mut_ptr(),
-            ..Default::default()
-        };
-        SendMessageW(list, LVM_SETCOLUMNW, i, (&raw const col) as isize);
-    }
-}
-
-unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-    match m {
-        WM_CLOSE => {
-            let ptr = GetWindowLongPtrW(h, GWLP_USERDATA) as *const State;
-            if !ptr.is_null() && (*ptr).jobs > 0 {
-                SetWindowTextW(
-                    GetDlgItem(h, 12),
-                    w!("Please wait for the current jobs to finish."),
-                );
-            } else {
-                DestroyWindow(h);
-            }
-            0
-        }
-        WM_DESTROY => {
-            PostQuitMessage(0);
-            0
-        }
-        WM_DROPFILES => {
-            PostMessageW(h, ACTION, ACT_DROPFILES, w as isize);
-            0
-        }
-        WM_SIZE => {
-            let width = l as i32 & 65535;
-            let height = (l >> 16) as i32 & 65535;
-            layout(h, width, height);
-            0
-        }
-        WM_GETMINMAXINFO => {
-            (*(l as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: 560, y: 410 };
-            0
-        }
-        WM_MEASUREITEM => {
-            (*(l as *mut MEASUREITEMSTRUCT)).itemHeight = 25;
-            1
-        }
-        WM_DRAWITEM => {
-            let state = GetWindowLongPtrW(h, GWLP_USERDATA) as *const State;
-            if !state.is_null() {
-                draw(&*(l as *const DRAWITEMSTRUCT), &*state);
-            }
-            1
-        }
-        WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => {
-            let dc = w as HDC;
-            let color = if m == WM_CTLCOLOREDIT { paper() } else { bg() };
-            SetTextColor(dc, ink());
-            SetBkColor(dc, color);
-            SetDCBrushColor(dc, color);
-            GetStockObject(DC_BRUSH) as isize
-        }
-        WM_COMMAND => {
-            let id = w & 65535;
-            if match id {
-                10 => w >> 16 == EN_CHANGE as usize,
-                17 => w >> 16 == LBN_SELCHANGE as usize,
-                _ => w >> 16 == 0,
-            } {
-                PostMessageW(h, ACTION, id, 0);
-            }
-            0
-        }
-        WM_NOTIFY => {
-            let hdr = &*(l as *const NMHDR);
-            if hdr.idFrom == 11 {
-                match hdr.code {
-                    LVN_ITEMCHANGED | LVN_ODSTATECHANGED => {
-                        PostMessageW(h, ACTION, ACT_SEL_CHANGED, 0);
-                    }
-                    NM_RCLICK => {
-                        PostMessageW(h, ACTION, ACT_CONTEXT_MENU, 0);
-                    }
-                    NM_CUSTOMDRAW => {
-                        let d = &mut *(l as *mut NMLVCUSTOMDRAW);
-                        match d.nmcd.dwDrawStage {
-                            CDDS_PREPAINT => return CDRF_NOTIFYITEMDRAW as isize,
-                            CDDS_ITEMPREPAINT => {
-                                d.clrTextBk = if d.nmcd.dwItemSpec % 2 == 0 {
-                                    paper()
-                                } else if dark() {
-                                    0x2c2c2c
-                                } else {
-                                    0xf5f5f5
-                                };
-                                d.clrText = ink();
-                                if SendMessageW(
-                                    hdr.hwndFrom,
-                                    LVM_GETITEMSTATE,
-                                    d.nmcd.dwItemSpec,
-                                    LVIS_SELECTED as _,
-                                ) != 0
-                                {
-                                    d.nmcd.uItemState &= !CDIS_SELECTED;
-                                    d.clrTextBk = 0x91572c;
-                                    d.clrText = 0xffffff;
-                                }
-                                return CDRF_NEWFONT as isize;
-                            }
-                            _ => {}
-                        }
-                    }
-                    NM_DBLCLK | NM_RETURN => {
-                        PostMessageW(h, ACTION, ACT_VIEW, 0);
-                    }
-                    LVN_COLUMNCLICK => {
-                        PostMessageW(
-                            h,
-                            ACTION,
-                            ACT_SORT,
-                            (*(l as *const NMLISTVIEW)).iSubItem as isize,
-                        );
-                    }
-                    LVN_GETDISPINFOW => {
-                        let item = &mut (*(l as *mut NMLVDISPINFOW)).item;
-                        let state = GetWindowLongPtrW(h, GWLP_USERDATA) as *const State;
-                        if state.is_null() || item.cchTextMax <= 0 || item.pszText.is_null() {
-                            return 0;
-                        }
-                        let state = &*state;
-                        if let Some(&idx) = state.indices.get(item.iItem as usize) {
-                            let r = &state.rows[idx];
-                            let owned;
-                            let s: &str = match item.iSubItem {
-                                0 => &r.title,
-                                1 => &r.author,
-                                2 => &r.timestamp,
-                                3 => {
-                                    if r.size > 0 {
-                                        owned = format!("{:.2}", r.size as f64 / 1_048_576.0);
-                                        &owned
-                                    } else {
-                                        ""
-                                    }
-                                }
-                                4 => library::format_rating(r.rating),
-                                5 => &r.tags,
-                                6 => &r.series_display,
-                                7 => &r.publisher,
-                                8 => &r.pubdate,
-                                _ => &r.formats_display,
-                            };
-                            let out = std::slice::from_raw_parts_mut(
-                                item.pszText,
-                                item.cchTextMax as usize,
-                            );
-                            let mut i = 0;
-                            for c in s.encode_utf16().take(out.len() - 1) {
-                                out[i] = c;
-                                i += 1
-                            }
-                            out[i] = 0;
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            0
-        }
-        _ => DefWindowProcW(h, m, w, l),
     }
 }
 
@@ -345,8 +162,11 @@ unsafe fn choose_multiple(h: HWND) -> Vec<PathBuf> {
     dlg.hwndOwner = h;
     dlg.lpstrFile = buf.as_mut_ptr();
     dlg.nMaxFile = buf.len() as u32;
-    dlg.Flags =
-        OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST | OFN_EXPLORER | OFN_ALLOWMULTISELECT;
+    dlg.Flags = OFN_NOCHANGEDIR
+        | OFN_PATHMUSTEXIST
+        | OFN_FILEMUSTEXIST
+        | OFN_EXPLORER
+        | OFN_ALLOWMULTISELECT;
     dlg.lpstrFilter = w!(
         "Books\0*.epub;*.pdf;*.mobi;*.azw3;*.txt;*.html;*.htm;*.xhtml;*.fb2;*.docx;*.odt;*.md;*.markdown;*.azw;*.prc;*.cbz\0All files\0*.*\0"
     );
@@ -420,7 +240,10 @@ pub fn pick_book() -> Option<PathBuf> {
     unsafe { choose(null_mut(), None, false) }
 }
 
-type Pipe = std::process::ChildStdin;
+struct Pipe {
+    pid: u32,
+    input: std::process::ChildStdin,
+}
 fn prepare() -> Option<Pipe> {
     if std::env::var_os("LEAF_NO_PRELOAD").is_some() {
         return None;
@@ -430,27 +253,34 @@ fn prepare() -> Option<Pipe> {
         .stdin(std::process::Stdio::piped())
         .spawn()
         .ok()?;
-    let pipe = child.stdin.take();
+    let pipe = Pipe {
+        pid: child.id(),
+        input: child.stdin.take()?,
+    };
     std::thread::spawn(move || {
         let _ = child.wait();
     });
-    pipe
+    Some(pipe)
 }
 fn open(p: &Path, ready: &mut Option<Pipe>) -> Result<()> {
     use std::io::Write;
     if !matches!(crate::ext(p).as_str(), "pdf" | "cbz")
         && let Some(mut pipe) = ready.take()
     {
-        let sent = writeln!(pipe, "{}", serde_json::to_string(p)?).is_ok();
+        // The waiting process predates the user's Open action. Grant it
+        // foreground permission before waking it, not when preloading it.
+        unsafe { AllowSetForegroundWindow(pipe.pid) };
+        let sent = writeln!(pipe.input, "{}", serde_json::to_string(p)?).is_ok();
         *ready = prepare();
         if sent {
             return Ok(());
         }
     }
-    std::process::Command::new(std::env::current_exe()?)
+    let child = std::process::Command::new(std::env::current_exe()?)
         .arg("open")
         .arg(p)
         .spawn()?;
+    unsafe { AllowSetForegroundWindow(child.id()) };
     Ok(())
 }
 
@@ -497,159 +327,6 @@ unsafe fn button_menu_pos(h: HWND, id: i32) -> (i32, i32) {
 
 unsafe fn append_item(menu: HMENU, id: usize, label: &str, flags: u32) {
     AppendMenuW(menu, flags, id, wide(label).as_ptr());
-}
-
-unsafe fn launch_editor(
-    h: HWND,
-    root: &Path,
-    ids: BTreeSet<i64>,
-    add_src: Option<PathBuf>,
-    state: &mut State,
-) -> Result<()> {
-    let mut cmd = std::process::Command::new(std::env::current_exe()?);
-    let mut selection = None;
-    if let Some(src) = add_src {
-        cmd.arg("--add").arg(root).arg(src);
-    } else {
-        cmd.arg("--edit").arg(root);
-        if ids.len() == 1 {
-            cmd.arg(ids.iter().next().unwrap().to_string());
-        } else {
-            cmd.arg("-").stdin(std::process::Stdio::piped());
-            selection = Some(ids);
-        }
-    }
-    let mut child = cmd.spawn()?;
-    state.jobs += 1;
-    SetWindowTextW(
-        GetDlgItem(h, 21),
-        wide(&format!("Jobs: {}", state.jobs)).as_ptr(),
-    );
-    let hwnd = h as usize;
-    std::thread::spawn(move || {
-        if let Some(ids) = selection
-            && let Some(mut pipe) = child.stdin.take()
-        {
-            use std::io::Write;
-            let _ = pipe.write_all(serde_json::to_string(&ids).unwrap().as_bytes());
-        }
-        let _ = child.wait();
-        PostMessageW(hwnd as _, ACTION, ACT_JOB_REFRESH, 0);
-    });
-    Ok(())
-}
-
-unsafe fn start_import_files(
-    h: HWND,
-    root: PathBuf,
-    files: Vec<PathBuf>,
-    state: &mut State,
-    tx: &std::sync::mpsc::Sender<String>,
-    set_status: &dyn Fn(&str),
-) {
-    if files.is_empty() {
-        return;
-    }
-    set_status(&format!("Adding {} book(s)…", files.len()));
-    state.jobs += 1;
-    SetWindowTextW(
-        GetDlgItem(h, 21),
-        wide(&format!("Jobs: {}", state.jobs)).as_ptr(),
-    );
-    let tx = tx.clone();
-    let hwnd = h as usize;
-    std::thread::spawn(move || {
-        let mut added = 0usize;
-        let mut errors = Vec::new();
-        for f in &files {
-            match crate::editor::import_file(&root, f) {
-                Ok(_) => added += 1,
-                Err(e) => errors.push(format!(
-                    "{}: {e:#}",
-                    f.file_name().unwrap_or_default().to_string_lossy()
-                )),
-            }
-        }
-        let msg = if errors.is_empty() {
-            format!("Added {added} book(s) to library.")
-        } else {
-            format!(
-                "Added {added} of {} book(s). Errors: {}",
-                files.len(),
-                errors.join(" | ")
-            )
-        };
-        let _ = tx.send(msg);
-        PostMessageW(hwnd as _, ACTION, ACT_JOB_MSG, 0);
-        PostMessageW(hwnd as _, ACTION, ACT_REFRESH, 0);
-    });
-}
-
-unsafe fn start_convert_into_library(
-    h: HWND,
-    root: PathBuf,
-    books: Vec<(i64, PathBuf, String)>,
-    fmt: &str,
-    state: &mut State,
-    tx: &std::sync::mpsc::Sender<String>,
-    set_status: &dyn Fn(&str),
-) {
-    if books.is_empty() {
-        set_status("Select a book with a source format first.");
-        return;
-    }
-    let settings = match crate::convert::settings::Settings::load() {
-        Ok(s) => s,
-        Err(e) => {
-            message(&format!("{e:#}"));
-            return;
-        }
-    };
-    let fmt = fmt.to_string();
-    set_status(&format!(
-        "Converting {} book(s) to {} into library…",
-        books.len(),
-        fmt.to_ascii_uppercase()
-    ));
-    state.jobs += 1;
-    SetWindowTextW(
-        GetDlgItem(h, 21),
-        wide(&format!("Jobs: {}", state.jobs)).as_ptr(),
-    );
-    let tx = tx.clone();
-    let hwnd = h as usize;
-    std::thread::spawn(move || {
-        let mut ok_count = 0usize;
-        let mut errors = Vec::new();
-        for (id, src, title) in &books {
-            let res = (|| -> Result<()> {
-                let tmp = tempfile::tempdir()?;
-                let out = tmp.path().join(format!("converted.{fmt}"));
-                crate::convert::configured(src, &out, &settings)?;
-                crate::editor::attach_format(&root, *id, &out)?;
-                Ok(())
-            })();
-            match res {
-                Ok(()) => ok_count += 1,
-                Err(e) => errors.push(format!("{title}: {e:#}")),
-            }
-        }
-        let report = if errors.is_empty() {
-            format!(
-                "Converted and attached {} to {ok_count} book(s).",
-                fmt.to_ascii_uppercase()
-            )
-        } else {
-            format!(
-                "Converted {ok_count} of {}. {}",
-                books.len(),
-                errors.join(" | ")
-            )
-        };
-        let _ = tx.send(report);
-        PostMessageW(hwnd as _, ACTION, ACT_JOB_MSG, 0);
-        PostMessageW(hwnd as _, ACTION, ACT_REFRESH, 0);
-    });
 }
 
 pub fn run(start: Instant, test: bool) -> Result<()> {
@@ -856,7 +533,7 @@ pub fn run(start: Instant, test: bool) -> Result<()> {
                                 }
                                 let current = get_search_text(search);
                                 let next = if ctrl && !current.trim().is_empty() {
-                                    format!("{} AND {term}", current.trim())
+                                    search::and_filter(&current, &term)
                                 } else if current.trim().eq_ignore_ascii_case(&term) {
                                     String::new()
                                 } else {
@@ -940,9 +617,13 @@ pub fn run(start: Instant, test: bool) -> Result<()> {
                         };
                         let files = choose_multiple(h);
                         if files.len() == 1 {
-                            if let Err(e) =
-                                launch_editor(h, &root, BTreeSet::new(), files.into_iter().next(), &mut state)
-                            {
+                            if let Err(e) = launch_editor(
+                                h,
+                                &root,
+                                BTreeSet::new(),
+                                files.into_iter().next(),
+                                &mut state,
+                            ) {
                                 message(&e.to_string());
                             }
                         } else if files.len() > 1 {
@@ -959,7 +640,8 @@ pub fn run(start: Instant, test: bool) -> Result<()> {
                             set_status("Select a book first.");
                             continue;
                         }
-                        let ids: BTreeSet<i64> = sel.into_iter().map(|i| state.rows[i].id).collect();
+                        let ids: BTreeSet<i64> =
+                            sel.into_iter().map(|i| state.rows[i].id).collect();
                         if let Err(e) = launch_editor(h, &root, ids, None, &mut state) {
                             message(&e.to_string());
                         }
@@ -972,293 +654,26 @@ pub fn run(start: Instant, test: bool) -> Result<()> {
                             message(&e.to_string())
                         }
                     }
-                    ACT_LIBRARY_MENU => {
-                        let menu = CreatePopupMenu();
-                        let known = library::known_libraries();
-                        let current_lc = loaded_root
-                            .as_ref()
-                            .map(|p| p.to_string_lossy().to_ascii_lowercase());
-                        for (idx, lib) in known.iter().enumerate() {
-                            let is_cur = current_lc
-                                .as_deref()
-                                .is_some_and(|c| c == lib.to_string_lossy().to_ascii_lowercase());
-                            let name = lib
-                                .file_name()
-                                .map(|n| n.to_string_lossy().into_owned())
-                                .unwrap_or_else(|| lib.display().to_string());
-                            let label = format!("{name}   ({})", lib.display());
-                            append_item(
-                                menu,
-                                100 + idx,
-                                &label,
-                                MF_STRING | if is_cur { MF_CHECKED } else { 0 },
-                            );
-                        }
-                        if !known.is_empty() {
-                            AppendMenuW(menu, MF_SEPARATOR, 0, null());
-                        }
-                        append_item(menu, 1, "Switch to existing library folder…", MF_STRING);
-                        append_item(menu, 2, "Create empty library at new folder…", MF_STRING);
-                        AppendMenuW(menu, MF_SEPARATOR, 0, null());
-                        append_item(menu, 3, "Add empty book (metadata only)", MF_STRING);
-                        append_item(menu, 4, "Library maintenance: Check library", MF_STRING);
-                        append_item(menu, 5, "Refresh library\tF5", MF_STRING);
-
-                        let (x, y) = button_menu_pos(h, 18);
-                        let cmd = TrackPopupMenu(
-                            menu,
-                            TPM_RETURNCMD | TPM_RIGHTBUTTON,
-                            x,
-                            y,
-                            0,
+                    ACT_LIBRARY_MENU => library_menu(
+                        h,
+                        &mut state,
+                        &mut server,
+                        loaded_root.as_deref(),
+                        &set_status,
+                    ),
+                    ACT_CONNECT | ACT_CONVERT | ACT_CONTEXT_MENU => {
+                        let commands = commands::Commands {
                             h,
-                            null(),
-                        ) as usize;
-                        DestroyMenu(menu);
-
-                        if cmd >= 100 && let Some(target) = known.get(cmd - 100) {
-                            if let Err(e) = library::set_active_library(target) {
-                                message(&format!("{e:#}"));
-                            } else {
-                                if let Some(srv) = server.take() {
-                                    srv.stop();
-                                    state.server_url = None;
-                                    InvalidateRect(GetDlgItem(h, 9), null(), 1);
-                                }
-                                PostMessageW(h, ACTION, ACT_REFRESH, 0);
-                            }
-                        } else if cmd == 1 {
-                            if let Some(dir) = pick_folder(h, "Choose an existing Calibre library folder (containing metadata.db)") {
-                                if let Err(e) = library::set_active_library(&dir) {
-                                    message(&format!("{e:#}"));
-                                } else {
-                                    if let Some(srv) = server.take() {
-                                        srv.stop();
-                                        state.server_url = None;
-                                        InvalidateRect(GetDlgItem(h, 9), null(), 1);
-                                    }
-                                    PostMessageW(h, ACTION, ACT_REFRESH, 0);
-                                }
-                            }
-                        } else if cmd == 2 {
-                            if let Some(dir) = pick_folder(h, "Choose an empty folder for the new library") {
-                                match library::create_empty_library(&dir)
-                                    .and_then(|_| library::set_active_library(&dir))
-                                {
-                                    Ok(()) => {
-                                        if let Some(srv) = server.take() {
-                                            srv.stop();
-                                            state.server_url = None;
-                                            InvalidateRect(GetDlgItem(h, 9), null(), 1);
-                                        }
-                                        PostMessageW(h, ACTION, ACT_REFRESH, 0);
-                                    }
-                                    Err(e) => message(&format!("{e:#}")),
-                                }
-                            }
-                        } else if cmd == 3 {
-                            if let Some(root) = loaded_root.clone() {
-                                match crate::editor::add_empty_book(&root, "New Book", "Unknown") {
-                                    Ok(id) => {
-                                        PostMessageW(h, ACTION, ACT_REFRESH, 0);
-                                        let _ = launch_editor(
-                                            h,
-                                            &root,
-                                            BTreeSet::from([id]),
-                                            None,
-                                            &mut state,
-                                        );
-                                    }
-                                    Err(e) => message(&format!("{e:#}")),
-                                }
-                            }
-                        } else if cmd == 4 {
-                            if let Some(root) = loaded_root.clone() {
-                                set_status("Checking library integrity…");
-                                match library::check_library(&root) {
-                                    Ok(report) => {
-                                        set_status("Library check complete.");
-                                        message(&report.summary());
-                                    }
-                                    Err(e) => message(&format!("{e:#}")),
-                                }
-                            }
-                        } else if cmd == 5 {
-                            PostMessageW(h, ACTION, ACT_REFRESH, 0);
-                        }
-                    }
-                    ACT_CONNECT => {
-                        let menu = CreatePopupMenu();
-                        if let Some(url) = &state.server_url {
-                            append_item(
-                                menu,
-                                1,
-                                &format!("Stop Content server ({url})"),
-                                MF_STRING | MF_CHECKED,
-                            );
-                            append_item(menu, 2, "Open Content server in browser", MF_STRING);
-                            append_item(menu, 3, "Open OPDS catalog in browser", MF_STRING);
-                        } else {
-                            append_item(
-                                menu,
-                                1,
-                                "Start Content server (http://127.0.0.1:8080)",
-                                MF_STRING,
-                            );
-                        }
-                        AppendMenuW(menu, MF_SEPARATOR, 0, null());
-                        append_item(menu, 4, "Sync selected books to device/folder…", MF_STRING);
-
-                        let (x, y) = button_menu_pos(h, 9);
-                        let cmd = TrackPopupMenu(
-                            menu,
-                            TPM_RETURNCMD | TPM_RIGHTBUTTON,
-                            x,
-                            y,
-                            0,
-                            h,
-                            null(),
-                        ) as usize;
-                        DestroyMenu(menu);
-
-                        match cmd {
-                            1 => {
-                                if let Some(srv) = server.take() {
-                                    srv.stop();
-                                    state.server_url = None;
-                                    InvalidateRect(GetDlgItem(h, 9), null(), 1);
-                                    set_status("Content server stopped.");
-                                } else if let Some(root) = loaded_root.clone() {
-                                    match crate::server::start(root, "127.0.0.1", 8080) {
-                                        Ok(srv) => {
-                                            let url = srv.url();
-                                            set_status(&format!(
-                                                "Content server running at {url}   (OPDS: {url}/opds)"
-                                            ));
-                                            state.server_url = Some(url);
-                                            server = Some(srv);
-                                            InvalidateRect(GetDlgItem(h, 9), null(), 1);
-                                        }
-                                        Err(e) => message(&format!("{e:#}")),
-                                    }
-                                }
-                            }
-                            2 => {
-                                if let Some(url) = &state.server_url {
-                                    open_shell(url);
-                                }
-                            }
-                            3 => {
-                                if let Some(url) = &state.server_url {
-                                    open_shell(&format!("{url}/opds"));
-                                }
-                            }
-                            4 => {
-                                let sel = selected_rows(list, &state);
-                                let paths: Vec<PathBuf> = sel
-                                    .into_iter()
-                                    .filter_map(|i| state.rows[i].primary_path().map(Path::to_path_buf))
-                                    .collect();
-                                if paths.is_empty() {
-                                    set_status("Select one or more books with formats first.");
-                                    continue;
-                                }
-                                let Some(root) = pick_folder(
-                                    h,
-                                    "Sync selected books and notes to a Leaf Books folder here",
-                                ) else {
-                                    continue;
-                                };
-                                if loaded_root.as_ref().is_some_and(|library: &PathBuf| {
-                                    root.canonicalize().is_ok_and(|p| {
-                                        library.canonicalize().is_ok_and(|l| p.starts_with(l))
-                                    })
-                                }) {
-                                    message("Choose a folder outside the Calibre library.");
-                                    continue;
-                                }
-                                set_status("Syncing books and annotations…");
-                                state.jobs += 1;
-                                SetWindowTextW(
-                                    GetDlgItem(h, 21),
-                                    wide(&format!("Jobs: {}", state.jobs)).as_ptr(),
-                                );
-                                let tx = tx.clone();
-                                let hwnd = h as usize;
-                                std::thread::spawn(move || {
-                                    let (ok, report) = crate::device::run(&root, &paths);
-                                    if !ok {
-                                        message(&report);
-                                    }
-                                    let _ = tx.send(report);
-                                    PostMessageW(hwnd as _, ACTION, ACT_JOB_MSG, 0);
-                                });
-                            }
-                            _ => {}
-                        }
-                    }
-                    ACT_CONVERT => {
-                        let menu = CreatePopupMenu();
-                        for (idx, fmt) in CONVERT_FORMATS.iter().enumerate() {
-                            append_item(
-                                menu,
-                                200 + idx,
-                                &format!("Convert selected into library ({})", fmt.to_ascii_uppercase()),
-                                MF_STRING,
-                            );
-                        }
-                        AppendMenuW(menu, MF_SEPARATOR, 0, null());
-                        append_item(menu, 1, "Convert selected to external file…", MF_STRING);
-                        append_item(menu, 2, "Convert external file…", MF_STRING);
-
-                        let (x, y) = button_menu_pos(h, 3);
-                        let cmd = TrackPopupMenu(
-                            menu,
-                            TPM_RETURNCMD | TPM_RIGHTBUTTON,
-                            x,
-                            y,
-                            0,
-                            h,
-                            null(),
-                        ) as usize;
-                        DestroyMenu(menu);
-
-                        if cmd >= 200 && let Some(fmt) = CONVERT_FORMATS.get(cmd - 200) {
-                            let Some(root) = loaded_root.clone() else {
-                                set_status("Load a library first.");
-                                continue;
-                            };
-                            let books: Vec<_> = selected_rows(list, &state)
-                                .into_iter()
-                                .filter_map(|i| {
-                                    let r = &state.rows[i];
-                                    r.primary_path()
-                                        .map(|p| (r.id, p.to_path_buf(), r.title.clone()))
-                                })
-                                .collect();
-                            start_convert_into_library(
-                                h,
-                                root,
-                                books,
-                                fmt,
-                                &mut state,
-                                &tx,
-                                &set_status,
-                            );
-                        } else if cmd == 1 {
-                            let paths: Vec<PathBuf> = selected_rows(list, &state)
-                                .into_iter()
-                                .filter_map(|i| state.rows[i].primary_path().map(Path::to_path_buf))
-                                .collect();
-                            if paths.is_empty() {
-                                set_status("Select a book with a format first.");
-                                continue;
-                            }
-                            run_external_export(h, paths, true, &mut state, &tx, &set_status);
-                        } else if cmd == 2 {
-                            if let Some(p) = choose(h, None, false) {
-                                run_external_export(h, vec![p], true, &mut state, &tx, &set_status);
-                            }
+                            list,
+                            state: &mut state,
+                            loaded_root: loaded_root.as_deref(),
+                            tx: &tx,
+                            set_status: &set_status,
+                        };
+                        match msg.wParam {
+                            ACT_CONNECT => commands.connect(&mut server),
+                            ACT_CONVERT => commands.convert(),
+                            _ => commands.context(search, &mut ready),
                         }
                     }
                     ACT_VIEW | ACT_SAVE => {
@@ -1277,184 +692,6 @@ pub fn run(start: Instant, test: bool) -> Result<()> {
                             }
                         } else {
                             run_external_export(h, vec![p], false, &mut state, &tx, &set_status);
-                        }
-                    }
-                    ACT_CONTEXT_MENU => {
-                        let sel = selected_rows(list, &state);
-                        if sel.is_empty() {
-                            continue;
-                        }
-                        let book = state.rows[sel[0]].clone();
-                        let menu = CreatePopupMenu();
-                        let has_fmt = !book.formats.is_empty();
-                        append_item(
-                            menu,
-                            1,
-                            "View\tV",
-                            MF_STRING | if has_fmt { 0 } else { MF_GRAYED },
-                        );
-                        if book.formats.len() > 1 {
-                            let sub = CreatePopupMenu();
-                            for (fi, f) in book.formats.iter().enumerate() {
-                                append_item(
-                                    sub,
-                                    300 + fi,
-                                    &format!("{} ({:.2} MB)", f.format, f.size as f64 / 1_048_576.0),
-                                    MF_STRING,
-                                );
-                            }
-                            AppendMenuW(menu, MF_POPUP, sub as usize, w!("View specific format"));
-                        }
-                        append_item(menu, 2, "Edit metadata\tE", MF_STRING);
-
-                        let conv_sub = CreatePopupMenu();
-                        for (ci, fmt) in CONVERT_FORMATS.iter().enumerate() {
-                            append_item(
-                                conv_sub,
-                                400 + ci,
-                                &format!("Into library ({})", fmt.to_ascii_uppercase()),
-                                MF_STRING | if has_fmt { 0 } else { MF_GRAYED },
-                            );
-                        }
-                        AppendMenuW(conv_sub, MF_SEPARATOR, 0, null());
-                        append_item(
-                            conv_sub,
-                            3,
-                            "To external file…",
-                            MF_STRING | if has_fmt { 0 } else { MF_GRAYED },
-                        );
-                        AppendMenuW(menu, MF_POPUP, conv_sub as usize, w!("Convert books"));
-
-                        append_item(
-                            menu,
-                            4,
-                            "Save to disk\tS",
-                            MF_STRING | if has_fmt { 0 } else { MF_GRAYED },
-                        );
-                        append_item(menu, 5, "Open book folder\tO", MF_STRING);
-
-                        let sim_sub = CreatePopupMenu();
-                        append_item(
-                            sim_sub,
-                            10,
-                            "Books by same author",
-                            MF_STRING | if book.authors_list.is_empty() { MF_GRAYED } else { 0 },
-                        );
-                        append_item(
-                            sim_sub,
-                            11,
-                            "Books in same series",
-                            MF_STRING | if book.series.is_empty() { MF_GRAYED } else { 0 },
-                        );
-                        append_item(
-                            sim_sub,
-                            12,
-                            "Books by same publisher",
-                            MF_STRING | if book.publisher.is_empty() { MF_GRAYED } else { 0 },
-                        );
-                        append_item(
-                            sim_sub,
-                            13,
-                            "Books with same tag",
-                            MF_STRING | if book.tags_list.is_empty() { MF_GRAYED } else { 0 },
-                        );
-                        AppendMenuW(menu, MF_POPUP, sim_sub as usize, w!("Similar books"));
-
-                        AppendMenuW(menu, MF_SEPARATOR, 0, null());
-                        append_item(menu, 6, "Remove books…\tDel", MF_STRING);
-
-                        let mut pt = POINT::default();
-                        GetCursorPos(&mut pt);
-                        let cmd = TrackPopupMenu(
-                            menu,
-                            TPM_RETURNCMD | TPM_RIGHTBUTTON,
-                            pt.x,
-                            pt.y,
-                            0,
-                            h,
-                            null(),
-                        ) as usize;
-                        DestroyMenu(menu);
-
-                        match cmd {
-                            1 => {
-                                if let Some(p) = book.primary_path()
-                                    && let Err(e) = open(p, &mut ready)
-                                {
-                                    message(&e.to_string());
-                                }
-                            }
-                            2 | 6 => {
-                                PostMessageW(h, ACTION, ACT_EDIT, 0);
-                            }
-                            3 => {
-                                let paths: Vec<PathBuf> = sel
-                                    .into_iter()
-                                    .filter_map(|i| {
-                                        state.rows[i].primary_path().map(Path::to_path_buf)
-                                    })
-                                    .collect();
-                                if !paths.is_empty() {
-                                    run_external_export(h, paths, true, &mut state, &tx, &set_status);
-                                }
-                            }
-                            4 => {
-                                PostMessageW(h, ACTION, ACT_SAVE, 0);
-                            }
-                            5 => {
-                                PostMessageW(h, ACTION, ACT_OPEN_FOLDER, 0);
-                            }
-                            10..=13 => {
-                                let q = match cmd {
-                                    10 => book
-                                        .authors_list
-                                        .first()
-                                        .map(|a| facet_query(0, a))
-                                        .unwrap_or_default(),
-                                    11 => facet_query(1, &book.series),
-                                    12 => facet_query(3, &book.publisher),
-                                    _ => book
-                                        .tags_list
-                                        .first()
-                                        .map(|t| facet_query(5, t))
-                                        .unwrap_or_default(),
-                                };
-                                if !q.is_empty() {
-                                    SetWindowTextW(search, wide(&q).as_ptr());
-                                    PostMessageW(h, ACTION, ACT_SEARCH, 0);
-                                }
-                            }
-                            c if (300..400).contains(&c) => {
-                                if let Some(f) = book.formats.get(c - 300)
-                                    && let Err(e) = open(&f.path, &mut ready)
-                                {
-                                    message(&e.to_string());
-                                }
-                            }
-                            c if c >= 400 => {
-                                if let Some(fmt) = CONVERT_FORMATS.get(c - 400)
-                                    && let Some(root) = loaded_root.clone()
-                                {
-                                    let books: Vec<_> = sel
-                                        .into_iter()
-                                        .filter_map(|i| {
-                                            let r = &state.rows[i];
-                                            r.primary_path()
-                                                .map(|p| (r.id, p.to_path_buf(), r.title.clone()))
-                                        })
-                                        .collect();
-                                    start_convert_into_library(
-                                        h,
-                                        root,
-                                        books,
-                                        fmt,
-                                        &mut state,
-                                        &tx,
-                                        &set_status,
-                                    );
-                                }
-                            }
-                            _ => {}
                         }
                     }
                     ACT_JOB_REFRESH => {
@@ -1495,7 +732,9 @@ pub fn run(start: Instant, test: bool) -> Result<()> {
                                         }
                                         let mut vec: Vec<_> = counts.into_iter().collect();
                                         if g == 4 {
-                                            vec.sort_by(|a, b| b.0.chars().count().cmp(&a.0.chars().count()));
+                                            vec.sort_by(|a, b| {
+                                                facet_stars(&b.0).cmp(&facet_stars(&a.0))
+                                            });
                                         }
                                         vec
                                     });
@@ -1536,13 +775,20 @@ pub fn run(start: Instant, test: bool) -> Result<()> {
                         let q = get_search_text(search);
                         let expr = search::parse(&q);
                         let rows = &state.rows;
-                        let mut indices: Vec<_> =
-                            (0..rows.len()).filter(|&i| expr.matches(&rows[i])).collect();
+                        let mut indices: Vec<_> = (0..rows.len())
+                            .filter(|&i| expr.matches(&rows[i]))
+                            .collect();
                         indices.sort_by(|&a, &b| {
                             let (a, b) = (&rows[a], &rows[b]);
                             let order = match state.sort {
-                                0 => a.title_sort.to_lowercase().cmp(&b.title_sort.to_lowercase()),
-                                1 => a.author_sort.to_lowercase().cmp(&b.author_sort.to_lowercase()),
+                                0 => a
+                                    .title_sort
+                                    .to_lowercase()
+                                    .cmp(&b.title_sort.to_lowercase()),
+                                1 => a
+                                    .author_sort
+                                    .to_lowercase()
+                                    .cmp(&b.author_sort.to_lowercase()),
                                 2 => a.timestamp.cmp(&b.timestamp).then_with(|| a.id.cmp(&b.id)),
                                 3 => a.size.cmp(&b.size),
                                 4 => a.rating.cmp(&b.rating),
@@ -1632,7 +878,12 @@ pub fn run(start: Instant, test: bool) -> Result<()> {
                             state: LVIS_SELECTED,
                             ..Default::default()
                         };
-                        SendMessageW(list, LVM_SETITEMSTATE, usize::MAX, (&raw const item) as isize);
+                        SendMessageW(
+                            list,
+                            LVM_SETITEMSTATE,
+                            usize::MAX,
+                            (&raw const item) as isize,
+                        );
                         continue;
                     }
                     match vk {
@@ -1687,96 +938,6 @@ pub fn run(start: Instant, test: bool) -> Result<()> {
     Ok(())
 }
 
-unsafe fn run_external_export(
-    h: HWND,
-    mut paths: Vec<PathBuf>,
-    convert: bool,
-    state: &mut State,
-    tx: &std::sync::mpsc::Sender<String>,
-    set_status: &dyn Fn(&str),
-) {
-    let p = paths.remove(0);
-    let remaining = paths;
-    if let Some(dest) = choose(h, Some(&p), convert) {
-        if dest.exists() {
-            message("Choose a new filename. Existing files are kept intact.");
-            return;
-        }
-        if crate::ext(&dest).is_empty() {
-            message("Include an output extension such as .epub or .txt.");
-            return;
-        }
-        if !remaining.is_empty() {
-            let prompt = format!(
-                "Convert {} books to .{} in {}?\n\nThe first book uses your chosen name. The others keep their base names. Existing files will be skipped.",
-                remaining.len() + 1,
-                crate::ext(&dest),
-                dest.parent().unwrap_or(Path::new(".")).display()
-            );
-            if MessageBoxW(
-                h,
-                wide(&prompt).as_ptr(),
-                w!("Batch conversion"),
-                MB_OKCANCEL | MB_ICONINFORMATION,
-            ) != IDOK
-            {
-                return;
-            }
-        }
-        let settings = if convert {
-            match crate::convert::settings::Settings::load() {
-                Ok(s) => s,
-                Err(e) => {
-                    message(&format!("{e:#}"));
-                    return;
-                }
-            }
-        } else {
-            Default::default()
-        };
-        set_status("Working…");
-        state.jobs += 1;
-        SetWindowTextW(
-            GetDlgItem(h, 21),
-            wide(&format!("Jobs: {}", state.jobs)).as_ptr(),
-        );
-        let tx = tx.clone();
-        let hwnd = h as usize;
-        std::thread::spawn(move || {
-            if !remaining.is_empty() {
-                let mut jobs = vec![(p, dest.clone())];
-                for book in remaining {
-                    let target = dest
-                        .with_file_name(book.file_name().unwrap_or_default())
-                        .with_extension(crate::ext(&dest));
-                    jobs.push((book, target));
-                }
-                let mut errors = Vec::new();
-                let saved = crate::convert::batch_with(&settings, &jobs, |path, e| {
-                    errors.push(format!("{} - {e:#}", path.display()))
-                });
-                let _ = tx.send(format!(
-                    "Converted {saved} of {}. {}",
-                    jobs.len(),
-                    errors.join(" | ")
-                ));
-                PostMessageW(hwnd as _, ACTION, ACT_JOB_MSG, 0);
-                return;
-            }
-            let result = if convert {
-                crate::convert::configured(&p, &dest, &settings)
-            } else {
-                copy_new(&p, &dest)
-            };
-            let _ = tx.send(match result {
-                Ok(engine) => format!("Saved via {engine}   {}", dest.display()),
-                Err(e) => format!("{e:#}"),
-            });
-            PostMessageW(hwnd as _, ACTION, ACT_JOB_MSG, 0);
-        });
-    }
-}
-
 unsafe fn pick_folder(h: HWND, title: &str) -> Option<PathBuf> {
     use windows_sys::Win32::System::Com::CoTaskMemFree;
     let mut display = [0u16; 260];
@@ -1800,11 +961,4 @@ unsafe fn pick_folder(h: HWND, title: &str) -> Option<PathBuf> {
         return None;
     }
     Some(std::ffi::OsString::from_wide(&path[..path.iter().position(|&c| c == 0)?]).into())
-}
-
-fn copy_new(p: &Path, dest: &Path) -> Result<&'static str> {
-    let mut input = std::fs::File::open(p)?;
-    let mut output = std::fs::File::create_new(dest)?;
-    std::io::copy(&mut input, &mut output)?;
-    Ok("Save to disk")
 }

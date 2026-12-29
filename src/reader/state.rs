@@ -9,6 +9,16 @@ use std::{
 pub struct Place {
     pub index: usize,
     pub offset: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<Anchor>,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
+pub struct Anchor {
+    pub path: Vec<usize>,
+    pub character: usize,
+    pub fraction: f64,
+    pub inset: f64,
 }
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Mark {
@@ -47,6 +57,7 @@ pub struct State {
     pub marks: Vec<Mark>,
     pub deleted: std::collections::BTreeSet<String>,
     pub size: f32,
+    pub flow: bool,
     pub dark: bool,
     pub serif: bool,
 }
@@ -54,6 +65,7 @@ impl Default for State {
     fn default() -> Self {
         Self {
             size: 21.,
+            flow: false,
             dark: false,
             serif: true,
             marks: vec![],
@@ -113,7 +125,14 @@ fn restores_notes_and_position() {
     state.place = Place {
         index: 2,
         offset: 105.,
+        anchor: Some(Anchor {
+            path: vec![1, 2],
+            character: 7,
+            fraction: 0.25,
+            inset: 0.01,
+        }),
     };
+    state.flow = true;
     state.marks.push(Mark {
         id: new_id(),
         modified: 0,
@@ -124,4 +143,8 @@ fn restores_notes_and_position() {
     let restored = State::load(&path).unwrap();
     assert_eq!(restored.marks[0].note, "café");
     assert_eq!(restored.place.offset, 105.);
+    assert!(restored.flow);
+    assert!(restored.marks[0].place == state.place);
+    let legacy: State = serde_json::from_str(r#"{"place":{"index":1,"offset":42}}"#).unwrap();
+    assert!(!legacy.flow && legacy.place.anchor.is_none());
 }

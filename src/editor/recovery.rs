@@ -105,7 +105,14 @@ impl Changes {
                 );
             }
             for p in [a, b] {
-                ensure!(p.components().count()>=2 && p.components().all(|c| matches!(c,std::path::Component::Normal(s) if !s.to_string_lossy().contains([':', '\0']))),"Invalid recovery path");
+                let top_level_book = entry.directory
+                    && p == a
+                    && !a.starts_with(trash)
+                    && b.file_name()
+                        .and_then(|n| n.to_str())
+                        .and_then(|n| n.parse::<i64>().ok())
+                        .is_some_and(|id| p.to_string_lossy().ends_with(&format!("({id})")));
+                ensure!((top_level_book || p.components().count()>=2) && p.components().all(|c| matches!(c,std::path::Component::Normal(s) if !s.to_string_lossy().contains([':', '\0']))),"Invalid recovery path");
                 let dir = self.root.join(p.parent().unwrap());
                 ensure!(dir.canonicalize()? == dir, "Unsafe recovery folder");
             }
@@ -192,4 +199,22 @@ pub(super) fn recover_locked(root: &Path, tx: &Connection) -> Result<()> {
     } else {
         changes.undo()
     }
+}
+
+#[test]
+fn interrupted_top_level_removal() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path().canonicalize()?;
+    crate::library::create_empty_library(&root)?;
+    let book = root.join("Example (7)");
+    fs::create_dir(&book)?;
+    fs::write(book.join("example.txt"), "saved")?;
+    let mut changes = Changes::new(&root)?;
+    changes.moved(&book, files::recovery(&root)?.join("7"))?;
+    changes.pending = false; // Simulate process exit before commit.
+    drop(changes);
+    recover(&root)?;
+    assert_eq!(fs::read_to_string(book.join("example.txt"))?, "saved");
+    assert!(!root.join(JOURNAL).exists());
+    Ok(())
 }

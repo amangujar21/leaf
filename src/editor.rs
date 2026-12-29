@@ -264,12 +264,12 @@ impl Editor {
         }
         let mut pending = None;
         let mut import_dir = None;
-        if self.id.is_none() && self.source.is_none() {
+        if self.id.is_none() {
             let root = self.root.canonicalize()?;
             let parent = root.join("Leaf");
             fs::create_dir_all(&parent)?;
             ensure!(
-                parent.canonicalize()?.starts_with(&root),
+                parent.canonicalize()? == parent,
                 "Unsafe import folder"
             );
             let temp = tempfile::Builder::new()
@@ -295,46 +295,7 @@ impl Editor {
                     && !matches!(fmt.as_str(), "opf" | "db" | "exe" | "bat" | "cmd" | "lnk"),
                 "Choose a book with a valid format extension."
             );
-            let root = self.root.canonicalize()?;
-            let folder = if self.id.is_none() {
-                let parent = root.join("Leaf");
-                fs::create_dir_all(&parent)?;
-                ensure!(
-                    parent.canonicalize()?.starts_with(&root),
-                    "Unsafe import folder"
-                );
-                let temp = tempfile::Builder::new()
-                    .prefix("Book - ")
-                    .suffix(&format!(" ({id})"))
-                    .tempdir_in(parent)?;
-                let folder = temp.path().to_owned();
-                let dir = format!(
-                    "Leaf/{}",
-                    folder
-                        .file_name()
-                        .context("Missing folder")?
-                        .to_string_lossy()
-                );
-                import_dir = Some(temp);
-                tx.execute("UPDATE books SET path=? WHERE id=?", params![dir, id])?;
-                folder
-            } else {
-                let dir: String =
-                    tx.query_row("SELECT path FROM books WHERE id=?", [id], |r| r.get(0))?;
-                ensure!(
-                    !dir.is_empty()
-                        && Path::new(&dir)
-                            .components()
-                            .all(|c| matches!(c, std::path::Component::Normal(_))),
-                    "Invalid library folder"
-                );
-                root.join(dir)
-            };
-            let folder = folder.canonicalize()?;
-            ensure!(
-                folder.starts_with(&root) && folder != root,
-                "Unsafe book folder"
-            );
+            let folder = files::folder(&self.root, &tx, id)?;
             let name = format!("Book {id}");
             let mut file = tempfile::NamedTempFile::new_in(&folder)?;
             let size = std::io::copy(&mut fs::File::open(src)?, &mut file)?;

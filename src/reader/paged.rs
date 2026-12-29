@@ -5,11 +5,12 @@ use std::{cell::RefCell, path::PathBuf, rc::Rc, time::Instant};
 use tao::{
     event::{Event, WindowEvent},
     event_loop::{ControlFlow, EventLoop, EventLoopBuilder, EventLoopProxy},
-    platform::run_return::EventLoopExtRunReturn,
+    platform::{run_return::EventLoopExtRunReturn, windows::WindowExtWindows},
     window::{Icon, Window, WindowBuilder},
 };
 use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
 use windows_core::HSTRING;
+use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SetForegroundWindow};
 use wry::{WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows, http::Response};
 
 pub struct Engine {
@@ -18,6 +19,23 @@ pub struct Engine {
     events: EventLoop<String>,
     _context: wry::WebContext,
     book: Rc<RefCell<Option<Publication>>>,
+}
+
+// The WebView searches occurrences, while the menu shows one result per block.
+fn passage_hits<'a>(
+    blocks: &'a [super::source::Block],
+    query: &'a str,
+) -> impl Iterator<Item = (usize, String)> + 'a {
+    let mut occurrence = 0;
+    blocks.iter().filter_map(move |block| {
+        let count = block.text.to_lowercase().matches(query).count();
+        if count == 0 {
+            return None;
+        }
+        let start = occurrence;
+        occurrence += count;
+        Some((start, block.text.chars().take(130).collect()))
+    })
 }
 
 fn resource(book: &mut Publication, name: &str) -> Result<(String, Vec<u8>)> {
@@ -293,6 +311,9 @@ impl Engine {
                             started = true;
                             self.window.set_visible(true);
                             self.window.set_maximized(true);
+                            // The host and its embedded WebView have separate focus.
+                            unsafe { SetForegroundWindow(self.window.hwnd() as _) };
+                            let _ = self.view.focus();
                             font_size(&self.view, proxy.clone(), state.size);
                             let proxy = proxy.clone();
                             let path = path.clone();
@@ -344,6 +365,12 @@ impl Engine {
                             }
                         }
                         "paint" => {
+                            // Don't reclaim focus if the user switched away during layout.
+                            if !painted
+                                && unsafe { GetForegroundWindow() } == self.window.hwnd() as _
+                            {
+                                let _ = self.view.focus();
+                            }
                             painted = true;
                             if test {
                                 println!(
@@ -368,6 +395,7 @@ impl Engine {
                             if let Some(size) = m["size"].as_f64() {
                                 state.size = size.clamp(8., 80.) as f32;
                             }
+                            state.flow = m["flow"].as_bool().unwrap_or(state.flow);
                             state.dark = m["dark"].as_bool().unwrap_or(state.dark);
                             state.serif = m["serif"].as_bool().unwrap_or(state.serif);
                         }
@@ -403,18 +431,12 @@ impl Engine {
                                 if let Ok(mut book) = Publication::open(&path) {
                                     'sections: for i in 0..book.count {
                                         if let Ok(section) = book.section(i) {
-                                            for b in section.blocks {
-                                                if b.text.to_lowercase().contains(&query) {
-                                                    results.push((
-                                                        i,
-                                                        b.text
-                                                            .chars()
-                                                            .take(130)
-                                                            .collect::<String>(),
-                                                    ));
-                                                    if results.len() == 500 {
-                                                        break 'sections;
-                                                    }
+                                            for (occurrence, text) in
+                                                passage_hits(&section.blocks, &query)
+                                            {
+                                                results.push((i, occurrence, text));
+                                                if results.len() == 500 {
+                                                    break 'sections;
                                                 }
                                             }
                                         }
@@ -455,6 +477,18 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn later_passages_skip_all_earlier_matches() {
+        let blocks =
+            ["Leaf leaf", "no match", "last LEAF"].map(|text| super::super::source::Block {
+                text: text.into(),
+                ..Default::default()
+            });
+        assert_eq!(
+            passage_hits(&blocks, "leaf").collect::<Vec<_>>(),
+            vec![(0, "Leaf leaf".into()), (2, "last LEAF".into())]
+        );
+    }
     #[test]
     fn forced_breaks() {
         assert_eq!(
