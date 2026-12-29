@@ -1,0 +1,43 @@
+[package]
+name = "leaf"
+version = "0.1.0"
+edition = "2024"
+description = "Windows library browser, e-book reader and converter for calibre libraries"
+license = "GPL-3.0-only"
+repository = "https://github.com/amangujar21/leaf"
+
+[dependencies]
+tao = '0.35.3'
+wry = {version='0.55.1',default-features=false,features=['protocol']}
+sha2='0.10'
+quick-xml={version='0.38',features=['escape-html']}
+time={version='0.3',features=['formatting']}
+url='2'
+tempfile='3'
+anyhow="1"
+serde_json="1"
+rusqlite={version="0.37", features=["bundled","functions","backup"]}
+zip={version="4",default-features=false,features=["deflate-flate2-zlib-rs"]}
+roxmltree="0.21"
+percent-encoding="2"
+eframe={version='0.33',default-features=false,features=['default_fonts','glow']}
+image={version='0.25',default-features=false,features=['jpeg','png','gif','webp','bmp']}
+serde={version='1',features=['derive']}
+hayro='0.10' 
+
+webview2-com="0.38"
+windows-core="0.61"
+windows-sys={version="0.61",features=["Win32_System_Registry","Win32_Graphics_Dwm","Win32_UI_WindowsAndMessaging","Win32_UI_Controls_Dialogs","Win32_UI_Controls","Win32_Graphics_Gdi","Win32_System_LibraryLoader","Win32_UI_Input_KeyboardAndMouse","Win32_UI_Shell","Win32_UI_Shell_Common","Win32_System_Com"]}
+scraper = { version = "0.29.0", default-features = false }
+pulldown-cmark = "0.13.6"
+pdf-extract = "0.12.1"
+epub3-kindle = { version = "0.5.5", default-features = false }
+oxymobi = { version = "0.1.0", default-features = false }
+ego-tree = { version = "0.11.1", default-features = false }
+krilla = { version = "0.8.2", default-features = false, features = ["simple-text"] }
+ttf-parser = "0.25.1"
+uuid = { version = "1", features = ["v4"] }
+[profile.release]
+opt-level=2
+
+

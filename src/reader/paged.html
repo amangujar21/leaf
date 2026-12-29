@@ -1,0 +1,404 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+/* The page is its own layer, painted after the edges, so Windows smooths text as calibre does. */
+/* Metrics and colours follow calibre's viewer so both readers paginate alike. */
+:root{color-scheme:light;font:12px/1.2 "Segoe UI",sans-serif;--bg:#fff;--fg:#000;--panel:#F6F3E9;--panel2:#b6b3a8;--text:#39322B;--hover:red;--bar:#39322B;--bar-text:#F6F3E9;--b1:#39322B;--b2:#49423B;--b-text:#F6F3E9;--in:field;--in-text:fieldtext;--focus:#4D90FE}
+:root.dark{color-scheme:dark;--bg:#000;--fg:#fff;--panel:#2d2d2d;--panel2:#777;--text:#ddd;--hover:#C40233;--bar:#777;--bar-text:#1d1d1d;--b1:#ddd;--b2:#666;--b-text:#2d2d2d;--in:black;--in-text:#ddd;--focus:#ddd}
+body{margin:0;background:var(--bg);color:var(--fg);overflow:hidden}
+iframe{position:absolute;inset:20px;width:calc(100% - 40px);height:calc(100% - 40px);border:none;transform:translateZ(0)}
+.edge{position:absolute;left:20px;right:20px;height:20px;background:var(--bg);display:flex;align-items:center;justify-content:space-between;user-select:none;cursor:pointer;white-space:nowrap}
+header{top:0}footer{bottom:0}
+footer span:first-child{visibility:hidden}footer:hover span:first-child{visibility:visible}footer span:first-child:hover{color:var(--hover)}
+#progress{overflow:hidden}
+.cover iframe{inset:0;width:100%;height:100%}.cover .edge{display:none}
+ul{margin:0;padding:0;list-style:none}
+svg{fill:currentcolor;height:3.5ex;width:3.5ex;vertical-align:text-top}
+#menu{position:absolute;inset:0;overflow:auto;color:var(--text);outline:none}#menu[hidden]{display:none}
+#top{background:var(--panel);user-select:none}
+#top>div:first-child{display:flex;justify-content:space-between;align-items:baseline;font-size:smaller;padding:.5ex 1ex calc(.5ex + var(--hair));border-bottom:1px solid}
+#top b{max-width:90%;text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
+#top ul{display:flex;border-bottom:1px solid;padding-bottom:var(--hair)}
+#top li{border-right:1px solid;padding:.5em calc(1ex + var(--hair)) .5em 1ex;display:flex;flex-wrap:wrap;align-items:center;cursor:pointer}
+#top li:last-child{border-right-style:none}#top li>:first-child{margin-right:.5ex}
+#top li:hover>:first-child,.close:hover>:first-child{color:var(--hover)}#top li:active>:first-child,.close:active>:first-child{transform:scale(1.8)}
+#top li>span{font-size:175%;font-weight:bold}
+#foot{position:fixed;width:100%;bottom:0;display:flex;justify-content:space-between;align-items:center;user-select:none;background:var(--panel)}
+#foot>div{padding:.5ex 1rem}.close{display:flex;align-items:center;cursor:pointer}
+.bar{position:sticky;top:0;z-index:1;display:flex;font-size:1.4rem;user-select:none;color:var(--bar-text);background:var(--bar);padding-left:.5em}
+.bar a{display:inline-block;vertical-align:middle;overflow:hidden;cursor:pointer;padding:.5ex 0}.bar a:hover{transform:scale(1.5)}
+.bar span{margin-left:.75em;font-weight:bold;padding:.5ex 0;vertical-align:middle}
+.bar svg,.list svg{height:2ex;width:2ex}
+.list{background:var(--panel)}
+.list li{border-bottom:1px solid var(--text);border-top:1px solid var(--panel);padding:var(--hair) 0;cursor:pointer}
+.list li>div{padding:1rem;font-size:1.1rem}.list small{display:block;font-size:.8rem;font-style:italic;padding-top:1ex}
+.list li>div:hover{color:var(--bar-text);background:var(--bar)}
+.list .row{padding:1rem;border-bottom:1px solid var(--text);display:flex;align-items:center;gap:1rem}
+input,textarea{color:var(--in-text);background-color:var(--in);font-family:inherit;box-sizing:border-box}
+input:focus,textarea:focus{outline-color:var(--focus)}input{vertical-align:middle}.row input,.row textarea{flex:1;font-size:1.1rem;padding:.5ex}
+#sizes{height:100%;display:flex;justify-content:center;align-items:center}
+#sizes>div{max-width:500px;width:80vw;border-radius:8px;border:1px solid;padding:calc(1ex + var(--hair)) calc(1rem + var(--hair));background:var(--panel)}
+#presets{display:flex;justify-content:space-around;flex-wrap:wrap;align-items:baseline}
+#presets span{display:inline-block;padding:5px;cursor:pointer;border-radius:4px;margin:0 .5rem}#presets span:hover,#presets .current{background:var(--panel2)}
+#sizes input[type=number]{width:3em;box-sizing:content-box;font:12px Arial}
+.push{border-radius:1em;background:linear-gradient(to bottom,var(--b1),var(--b2)) padding-box;padding:.5ex 1em;color:var(--b-text);cursor:pointer;display:inline-flex;align-items:center;user-select:none;box-shadow:rgba(50,50,50,.75) 0 2px 1px;white-space:nowrap}.push:hover{transform:scale(1.05)}
+</style>
+<svg style="display:none">
+<symbol viewBox="0 0 1792 1792" id="icon-arrow-left"><path d="M1664 896v128q0 53-32.5 90.5t-84.5 37.5h-704l293 294q38 36 38 90t-38 90l-75 76q-37 37-90 37-52 0-91-37l-651-652q-37-37-37-90 0-52 37-91l651-650q38-38 91-38 52 0 90 38l75 74q38 38 38 91t-38 91l-293 293h704q52 0 84.5 37.5t32.5 90.5z"/></symbol>
+<symbol viewBox="0 0 1792 1792" id="icon-arrow-right"><path d="M1600 960q0 54-37 91l-651 651q-39 37-91 37-51 0-90-37l-75-75q-38-38-38-91t38-91l293-293h-704q-52 0-84.5-37.5t-32.5-90.5v-128q0-53 32.5-90.5t84.5-37.5h704l-293-294q-38-36-38-90t38-90l75-75q38-38 90-38 53 0 91 38l651 651q37 35 37 90z"/></symbol>
+<symbol viewBox="0 0 1792 1792" id="icon-search"><path d="M1216 832q0-185-131.5-316.5t-316.5-131.5-316.5 131.5-131.5 316.5 131.5 316.5 316.5 131.5 316.5-131.5 131.5-316.5zm512 832q0 52-38 90t-90 38q-54 0-90-38l-343-342q-179 124-399 124-143 0-273.5-55.5t-225-150-150-225-55.5-273.5 55.5-273.5 150-225 225-150 273.5-55.5 273.5 55.5 225 150 150 225 55.5 273.5q0 220-124 399l343 343q37 37 37 90z"/></symbol>
+<symbol viewBox="0 0 1792 1792" id="icon-chevron-right"><path d="M1363 877l-742 742q-19 19-45 19t-45-19l-166-166q-19-19-19-45t19-45l531-531-531-531q-19-19-19-45t19-45l166-166q19-19 45-19t45 19l742 742q19 19 19 45t-19 45z"/></symbol>
+<symbol viewBox="0 0 1792 1792" id="icon-book"><path d="M1703 478q40 57 18 129l-275 906q-19 64-76.5 107.5t-122.5 43.5h-923q-77 0-148.5-53.5t-99.5-131.5q-24-67-2-127 0-4 3-27t4-37q1-8-3-21.5t-3-19.5q2-11 8-21t16.5-23.5 16.5-23.5q23-38 45-91.5t30-91.5q3-10 .5-30t-.5-28q3-11 17-28t17-23q21-36 42-92t25-90q1-9-2.5-32t.5-28q4-13 22-30.5t22-22.5q19-26 42.5-84.5t27.5-96.5q1-8-3-25.5t-2-26.5q2-8 9-18t18-23 17-21q8-12 16.5-30.5t15-35 16-36 19.5-32 26.5-23.5 36-11.5 47.5 5.5l-1 3q38-9 51-9h761q74 0 114 56t18 130l-274 906q-36 119-71.5 153.5t-128.5 34.5h-869q-27 0-38 15-11 16-1 43 24 70 144 70h923q29 0 56-15.5t35-41.5l300-987q7-22 5-57 38 15 59 43zm-1064 2q-4 13 2 22.5t20 9.5h608q13 0 25.5-9.5t16.5-22.5l21-64q4-13-2-22.5t-20-9.5h-608q-13 0-25.5 9.5t-16.5 22.5zm-83 256q-4 13 2 22.5t20 9.5h608q13 0 25.5-9.5t16.5-22.5l21-64q4-13-2-22.5t-20-9.5h-608q-13 0-25.5 9.5t-16.5 22.5z"/></symbol>
+<symbol viewBox="0 0 1792 1792" id="icon-refresh"><path d="M1639 1056q0 5-1 7-64 268-268 434.5t-478 166.5q-146 0-282.5-55t-243.5-157l-129 129q-19 19-45 19t-45-19-19-45v-448q0-26 19-45t45-19h448q26 0 45 19t19 45-19 45l-137 137q71 66 161 102t187 36q134 0 250-65t186-179q11-17 53-117 8-23 30-23h192q13 0 22.5 9.5t9.5 22.5zm25-800v448q0 26-19 45t-45 19h-448q-26 0-45-19t-19-45 19-45l138-138q-148-137-349-137-134 0-250 65t-186 179q-11 17-53 117-8 23-30 23h-199q-13 0-22.5-9.5t-9.5-22.5v-7q65-268 270-434.5t480-166.5q146 0 284 55.5t245 156.5l130-129q19-19 45-19t45 19 19 45z"/></symbol>
+<symbol viewBox="0 0 128 128" id="icon-toc"><path d="M 47.913909,73.44346 M 6.3604493,57.45533 H 44.252305 a 5.358445,5.3634115 0 0 0 0,-10.72682 H 6.3604493 a 5.358445,5.3634115 0 1 0 0,10.72682 z m 0,-21.36425 H 46.854978 a 5.3584485,5.363415 0 0 0 0,-10.72683 H 6.3604493 a 5.3584485,5.363415 0 1 0 0,10.72683 z m 0,-21.36426 H 64.193373 A 5.358445,5.3634115 0 0 0 64.193373,4 H 6.3604493 a 5.358445,5.3634115 0 1 0 0,10.72682 z M 127.002,100.60534 v 23.3947 H 61.169679 L 27.283898,95.43344 a 4.7843252,4.7887596 0 0 1 2.360267,-8.4027 v 0 a 22.964761,22.986046 0 0 1 16.496354,3.7672 l 12.885783,8.939 1.518225,-65.61244 a 8.7393675,8.7474677 0 1 1 17.478735,0 l 2.309235,38.46337 28.157343,5.51667 a 22.964761,22.986046 0 0 1 18.51216,22.5008 z"/></symbol>
+<symbol viewBox="0 0 1792 1792" id="icon-bookmark"><path d="M1420 128q23 0 44 9 33 13 52.5 41t19.5 62v1289q0 34-19.5 62t-52.5 41q-19 8-44 8-48 0-83-32l-441-424-441 424q-36 33-83 33-23 0-44-9-33-13-52.5-41t-19.5-62v-1289q0-34 19.5-62t52.5-41q21-9 44-9h1048z"/></symbol>
+<symbol viewBox="0 0 1792 1792" id="icon-cogs"><path d="m 837.31525,895.50863 q 0,-104.17176 -68.77119,-177.8782 -68.77119,-73.70644 -165.9678,-73.70644 -97.19661,0 -165.9678,73.70644 -68.77118,73.70644 -68.77118,177.8782 0,104.17173 68.77118,177.87817 68.77119,73.7065 165.9678,73.7065 97.19661,0 165.9678,-73.7065 68.77119,-73.70644 68.77119,-177.87817 z M 1541.5322,1398.678 q 0,-51.1032 -34.8441,-88.4477 -34.8441,-37.3447 -82.5254,-37.3447 -47.6814,0 -82.5254,37.3447 -34.8441,37.3445 -34.8441,88.4477 0,52.0859 34.3856,88.9391 34.3856,36.8532 82.9839,36.8532 48.5983,0 82.9839,-36.8532 34.3856,-36.8532 34.3856,-88.9391 z m 0,-1006.33864 q 0,-51.10313 -34.8441,-88.44773 -34.8441,-37.34459 -82.5254,-37.34459 -47.6814,0 -82.5254,37.34459 -34.8441,37.3446 -34.8441,88.44773 0,52.08588 34.3856,88.93909 34.3856,36.85322 82.9839,36.85322 48.5983,0 82.9839,-36.85322 34.3856,-36.85321 34.3856,-88.93909 z m -352.1085,413.73879 0,181.80921 q 0,9.8275 -6.4186,19.16374 -6.4187,9.3361 -14.6713,10.3189 l -142.127,23.586 q -10.0865,34.3964 -29.3424,74.6892 31.1763,47.1721 82.5254,113.0165 6.4187,9.8276 6.4187,19.6551 0,11.7931 -6.4187,18.6723 -21.0898,29.4826 -75.6483,87.9564 -54.55846,58.4737 -71.98049,58.4737 -10.08644,0 -19.25593,-6.8792 l -105.44916,-88.4477 q -33.92711,18.6722 -70.60508,30.4653 -10.08644,106.1372 -21.08984,152.3265 -6.41864,23.5862 -27.50847,23.5862 l -170.55254,0 q -10.08644,0 -18.33898,-7.3707 -8.25254,-7.3707 -9.16949,-17.1981 l -21.08984,-150.3612 q -31.17627,-9.8275 -68.77118,-30.4654 l -108.2,87.4651 q -6.41865,6.8792 -18.33898,6.8792 -10.08644,0 -19.25593,-7.862 -132.04069,-130.7061 -132.04069,-157.2404 0,-8.8448 6.41865,-18.6723 9.16949,-13.7585 37.59491,-52.0858 28.42543,-38.3274 43.09661,-59.948 -21.08982,-43.2411 -32.09322,-80.5856 L 37.735581,1013.4389 q -9.169492,-0.9826 -15.588136,-9.3361 -6.418644,-8.35334 -6.418644,-19.16374 l 0,-181.80917 q 0,-9.82753 6.418644,-19.16368 6.418644,-9.33614 14.671187,-10.31889 L 178.94576,750.06125 q 10.08644,-34.39633 29.34237,-74.68918 -31.17628,-47.17212 -82.52543,-113.01654 -6.41864,-10.81028 -6.41864,-19.65505 0,-11.79303 6.41864,-19.65504 20.17288,-29.48259 75.18983,-87.46497 55.01695,-57.9824 72.43899,-57.9824 10.08644,0 19.25593,6.87926 l 105.44915,88.44772 q 31.17628,-17.68954 70.60508,-31.44808 10.08644,-106.13726 21.08984,-151.34388 6.41864,-23.58605 27.50847,-23.58605 l 170.55254,0 q 10.08644,0 18.33898,7.37064 8.25255,7.37064 9.16949,17.19817 l 21.08984,150.36112 q 31.17627,9.82754 68.77119,30.46534 l 108.19999,-87.46498 q 7.3356,-6.87926 18.33899,-6.87926 10.08644,0 19.25593,7.86202 132.04066,130.70608 132.04066,157.24039 0,8.84477 -6.4187,18.67231 -11.0033,15.72404 -38.5117,53.06862 -27.5086,37.3446 -41.2628,58.96515 21.0898,47.17212 31.1763,80.58571 l 139.3763,22.6033 q 9.1694,1.96551 15.5881,10.31891 6.4186,8.35339 6.4186,19.16367 z m 586.8475,523.80705 0,137.5855 q 0,15.724 -136.6254,30.4653 -11.0035,26.5343 -27.5085,51.1031 46.7643,111.051 46.7643,135.6198 0,3.931 -3.6678,6.8792 -111.8677,69.7755 -113.7016,69.7755 -7.3356,0 -42.1797,-46.1893 -34.8441,-46.1894 -47.6813,-66.8272 -18.339,1.9654 -27.5085,1.9654 -9.1695,0 -27.5085,-1.9654 -12.8372,20.6378 -47.6813,66.8272 -34.8441,46.1893 -42.1797,46.1893 -1.8339,0 -113.7017,-69.7755 -3.6678,-2.9482 -3.6678,-6.8792 0,-24.5688 46.7644,-135.6198 -16.505,-24.5688 -27.5085,-51.1031 -136.6254,-14.7413 -136.6254,-30.4653 l 0,-137.5855 q 0,-15.724 136.6254,-30.4652 11.9204,-28.4999 27.5085,-51.1032 -46.7644,-111.0511 -46.7644,-135.6199 0,-3.9309 3.6678,-6.8792 3.6678,-1.9656 32.0933,-19.655 28.4254,-17.6896 54.0999,-33.4136 25.6746,-15.724 27.5085,-15.724 7.3356,0 42.1797,45.698 34.8441,45.698 47.6813,66.3357 18.339,-1.9655 27.5085,-1.9655 9.1695,0 27.5085,1.9655 46.7644,-69.7755 84.3593,-110.0683 l 5.5017,-1.9654 q 3.6678,0 113.7016,68.7926 3.6678,2.9483 3.6678,6.8792 0,24.5688 -46.7643,135.6199 15.5881,22.6033 27.5085,51.1032 136.6254,14.7412 136.6254,30.4652 z m 0,-1006.33852 0,137.58535 q 0,15.72404 -136.6254,30.46533 -11.0035,26.53431 -27.5085,51.10312 46.7643,111.05104 46.7643,135.61984 0,3.93101 -3.6678,6.87928 -111.8677,69.77541 -113.7016,69.77541 -7.3356,0 -42.1797,-46.18936 -34.8441,-46.18937 -47.6813,-66.82717 -18.339,1.96551 -27.5085,1.96551 -9.1695,0 -27.5085,-1.96551 -12.8372,20.6378 -47.6813,66.82717 -34.8441,46.18936 -42.1797,46.18936 -1.8339,0 -113.7017,-69.77541 -3.6678,-2.94827 -3.6678,-6.87928 0,-24.5688 46.7644,-135.61984 -16.505,-24.56881 -27.5085,-51.10312 -136.6254,-14.74129 -136.6254,-30.46533 l 0,-137.58535 q 0,-15.72404 136.6254,-30.46532 11.9204,-28.49983 27.5085,-51.10313 -46.7644,-111.05103 -46.7644,-135.61984 0,-3.93102 3.6678,-6.879271 3.6678,-1.96551 32.0933,-19.655055 28.4254,-17.689544 54.0999,-33.413584 25.6746,-15.72404 27.5085,-15.72404 7.3356,0 42.1797,45.697991 34.8441,45.697999 47.6813,66.335799 18.339,-1.96551 27.5085,-1.96551 9.1695,0 27.5085,1.96551 46.7644,-69.775432 84.3593,-110.068284 l 5.5017,-1.965506 q 3.6678,0 113.7016,68.792679 3.6678,2.948251 3.6678,6.879271 0,24.56881 -46.7643,135.61984 15.5881,22.6033 27.5085,51.10313 136.6254,14.74128 136.6254,30.46532 z"/></symbol>
+<symbol viewBox="0 0 18 18" id="icon-full-screen"><path d="M4.5 11H3v4h4v-1.5H4.5V11zM3 7h1.5V4.5H7V3H3v4zm10.5 6.5H11V15h4v-4h-1.5v2.5zM11 3v1.5h2.5V7H15V3h-4z"/></symbol>
+<symbol viewBox="0 0 1792 1792" id="icon-remove"><path d="M1490 1322q0 40-28 68l-136 136q-28 28-68 28t-68-28l-294-294-294 294q-28 28-68 28t-68-28l-136-136q-28-28-28-68t28-68l294-294-294-294q-28-28-28-68t28-68l136-136q28-28 68-28t68 28l294 294 294-294q28-28 68-28t68 28l136 136q28 28 28 68t-28 68l-294 294 294 294q28 28 28 68z"/></symbol>
+<symbol viewBox="0 0 1792 1792" id="icon-close"><path d="M1490 1322q0 40-28 68l-136 136q-28 28-68 28t-68-28l-294-294-294 294q-28 28-68 28t-68-28l-136-136q-28-28-28-68t28-68l294-294-294-294q-28-28-28-68t28-68l136-136q28-28 68-28t68 28l294 294 294-294q28-28 68-28t68 28l136 136q28 28 28 68t-28 68l-294 294 294 294q28 28 28 68z"/></symbol>
+<symbol viewBox="0 0 1792 1792" id="icon-caret-right"><path d="M1152 896q0 26-19 45l-448 448q-19 19-45 19t-45-19-19-45v-896q0-26 19-45t45-19 45 19l448 448q19 19 19 45z"/></symbol>
+</svg>
+<header class="edge"></header><footer class="edge"><span title="Show viewer controls">Show controls</span><span id="progress"></span></footer>
+<iframe id="page" sandbox="allow-same-origin" title="Book"></iframe>
+<div id="menu" tabindex="-1" hidden></div>
+<script>
+const $=id=>document.getElementById(id), frame=$('page'), menu=$('menu'), root=document.documentElement
+const send=(type,data={})=>window.ipc.postMessage(JSON.stringify({type,...data}))
+const fail=message=>send('error',{message:String(message)})
+onerror=message=>fail(message)
+onunhandledrejection=e=>fail(e.reason)
+let book,s,idx,page=0,total=1,doc,win,flow=false,busy=true,timer,style,query='',trail=[],ahead=[],marks,loaded=false,step=1,limit=0,cover=false,weights,sized,full=false,clock
+const tick=()=>new Promise(resolve=>requestAnimationFrame(resolve))
+const url=p=>'/book/'+p.split('/').map(encodeURIComponent).join('/')
+const place=()=>({index:idx,offset:flow?win.scrollY:page*frame.clientHeight})
+function openBook(data){
+ book=data;s=data.state;marks=s.marks
+ go(s.place.index,s.place.offset)
+}
+function go(i,offset=0,anchor='',needle=''){
+ if(i<0||i>=book.paths.length)return
+ busy=true;idx=i;frame.style.visibility='hidden'
+ frame.onload=async()=>{
+  win=frame.contentWindow;doc=win.document
+  if(!doc.body||(!book.images.includes(i)&&decodeURIComponent(doc.location.pathname)!=='/book/'+book.paths[i]))throw Error('Unable to load '+book.paths[i])
+  title(i);units()
+  style=doc.createElement('style');doc.documentElement.append(style);rules()
+  doc.addEventListener('keydown',key)
+  doc.addEventListener('contextmenu',toggle)
+  doc.addEventListener('selectstart',e=>{if(cover)e.preventDefault()})
+  doc.addEventListener('wheel',wheel,{passive:false})
+  win.addEventListener('scroll',()=>{if(flow&&!busy)report()})
+  doc.addEventListener('click',e=>{
+    let a=e.target.closest('a')
+    if(a){
+     e.preventDefault()
+     const link=new URL(a.getAttribute('href')||'',doc.URL)
+     let n=book.paths.findIndex(p=>'/book/'+p===decodeURIComponent(link.pathname))
+     if(n>=0&&link.origin===location.origin){leave();go(n,0,decodeURIComponent(link.hash.slice(1)))}
+    }else if(!win.getSelection().toString()&&!flow){
+     if(e.clientX<frame.clientWidth*.15)turn(-1)
+     else if(e.clientX>frame.clientWidth*.85)turn(1)
+    }
+  })
+  await layout(offset)
+  if(anchor){let el=doc.getElementById(anchor)||doc.getElementsByName(anchor)[0];if(el)jump(el.getBoundingClientRect())}
+  if(needle){
+   win.getSelection().removeAllRanges()
+   if(win.find(needle,false,false,true)){
+    const sel=win.getSelection();if(sel.rangeCount)jump(sel.getRangeAt(0).getBoundingClientRect())
+   }
+  }
+  frame.style.visibility='visible';busy=false;report();frame.focus()
+  await tick();await tick()
+  if(!loaded){loaded=true;send('paint',{pages:total})}
+ }
+ if(book.images.includes(i)){
+  frame.srcdoc='<body style="display:grid;place-items:center"><img src="'+url(book.paths[i])+'"></body>'
+ }else{
+  frame.src=url(book.paths[i]);frame.removeAttribute('srcdoc')
+ }
+}
+function jump(rect){
+ if(flow)win.scrollBy(0,rect.top)
+ else show(Math.floor((win.scrollX+rect.left+1)/step))
+}
+// Like calibre, show an opening page that only holds a picture edge to edge.
+function title(i){
+ const body=doc.body,pics=body.querySelectorAll('img[src],image')
+ cover=i===0&&pics.length===1&&!body.textContent.trim()
+ document.body.classList.toggle('cover',cover)
+ if(!cover)return
+ const src=pics[0].getAttribute('src')||pics[0].getAttribute('href')||pics[0].getAttribute('xlink:href')
+ doc.querySelectorAll('style,link').forEach(e=>e.remove())
+ const css=doc.createElement('style'),img=doc.createElement('img')
+ css.textContent='html,body,img{height:100vh;display:block;margin:0;padding:0;border-width:0}img{width:100%;height:100%;object-fit:contain;max-width:100vw;max-height:100vh}'
+ img.src=src;doc.head.append(css);body.removeAttribute('style');body.replaceChildren(img)
+}
+// Absolute sizes scale with the reading size, from a 16px book default.
+const names={'xx-small':.5,'x-small':.625,small:.8,medium:1,large:1.125,'x-large':1.5,'xx-large':2,'xxx-large':2.55}
+const scale={px:1/16,pt:1/12,pc:1,in:6,cm:6/2.54,mm:6/25.4,q:6/101.6}
+function units(){
+ const breaks=t=>t.replace(/page-break-(before|after)(\s*:\s*)always/gi,'break-$1$2column')
+ const fix=st=>{
+  const v=st.getPropertyValue('font-size'),m=/^([\d.]+)(px|pt|pc|in|cm|mm|q)$/i.exec(v)
+  const n=m?m[1]*scale[m[2].toLowerCase()]:names[v]
+  if(n!==undefined)st.setProperty('font-size',n+'rem',st.getPropertyPriority('font-size'))
+ }
+ const walk=rules=>{for(const r of rules){
+  if(r.style)fix(r.style)
+  if(r.styleSheet)walk(r.styleSheet.cssRules)
+  if(r.cssRules)walk(r.cssRules)
+ }}
+ for(const e of doc.querySelectorAll('style'))if(/page-break/i.test(e.textContent))e.textContent=breaks(e.textContent)
+ for(const e of doc.querySelectorAll('[style]')){
+  if(/page-break/i.test(e.getAttribute('style')))e.setAttribute('style',breaks(e.getAttribute('style')))
+  fix(e.style)
+ }
+ for(const sheet of doc.styleSheets)try{walk(sheet.cssRules)}catch{}
+}
+// The host sets the engine's default sizes, so tables and code scale as well.
+function fonts(){return new Promise(resolve=>{sized=resolve;send('fonts',{size:s.size})})}
+function fontsReady(){sized?.();sized=null}
+async function layout(offset){
+ const bg=s.dark?'#000':'#fff',fg=s.dark?'#fff':'#000'
+ root.classList.toggle('dark',s.dark)
+ const w=frame.clientWidth,h=frame.clientHeight
+ const set=book.columns?.[w>h?'landscape':'portrait']
+ const n=flow||cover?1:Math.max(1,Math.min(20,Math.floor(set||w/(35*s.size))))
+ let gap=cover?1:40
+ if((w+gap)%n)gap+=n-(w+gap)%n
+ const col=Math.floor((w+gap)/n)-gap
+ step=n*(col+gap)
+ doc.querySelectorAll('.leaf-blank').forEach(e=>e.remove())
+ style.textContent=`
+ html{overflow:${flow?'auto':'hidden'}!important;scrollbar-width:none;scroll-behavior:auto!important;color:${fg};background:transparent!important;color-scheme:${s.dark?'dark':'light'}${s.serif?'':';font-family:Arial,sans-serif'}}
+ body{color:${fg}!important;background:transparent!important;margin:0!important;border-width:0!important;padding:0!important;overflow-wrap:break-word!important;min-width:0!important;max-width:none!important;
+ ${flow?'':`box-sizing:content-box!important;width:${w}px!important;height:${h}px!important;min-height:0!important;max-height:100vh!important;column-width:${col}px!important;column-gap:${gap}px!important;column-fill:auto!important;column-rule:none!important`}}
+ body *{color:${fg}!important;background-color:${bg}!important;border-color:${fg}!important}
+ ${s.dark?'html>body :any-link,html>body :any-link *{color:#4f81bd!important}':''}
+ ${s.dark?'':':where(hr,table[border],table[border] :is(td,th)){border-style:solid}'}
+ ::selection{background-color:${s.dark?'#6cb4eefe':'#3297fdfe'};color:${s.dark?'#111':'#fff'}}
+ .leaf-blank{break-before:column!important;break-inside:avoid!important;display:block!important;min-height:100vh!important}
+ `
+ let first=doc.body.firstElementChild
+ if(first){
+  first.style.setProperty('break-before','avoid','important')
+  const inner=first.firstElementChild
+  if(first.localName==='div'&&inner&&!(first.firstChild.nodeType===3&&first.firstChild.data.trim()))inner.style.setProperty('break-before','avoid','important')
+ }
+ doc.body.getBoundingClientRect()
+ await doc.fonts.ready
+ if(!cover)images(w,h,col,col+gap)
+ const wide=()=>Math.max(doc.documentElement.scrollWidth,doc.body.scrollWidth)
+ const columns=Math.max(1,Math.round((wide()+gap)/(col+gap)))
+ total=flow?Math.max(1,Math.ceil(doc.documentElement.scrollHeight/h)):Math.ceil(columns/n)
+ // Blank columns let the last screen scroll fully into place.
+ for(let i=columns;!flow&&i<total*n;i++){const e=doc.createElement('div');e.className='leaf-blank';doc.body.append(e)}
+ limit=flow?doc.documentElement.scrollHeight-h:(total-1)*step
+ if(flow)win.scrollTo(0,offset<0?doc.documentElement.scrollHeight:offset)
+ else show(offset<0?total-1:Math.round(offset/h))
+}
+function images(w,h,col,pitch){
+ const pics=[...doc.images]
+ for(const e of pics){e.style.removeProperty('max-width');e.style.removeProperty('max-height')}
+ const boxes=pics.map(e=>e.getBoundingClientRect()),x=win.scrollX
+ pics.forEach((e,i)=>{
+  const b=boxes[i],left=b.left+x,inset=flow?left:left-Math.floor((left+1)/pitch)*pitch
+  e.style.setProperty('break-inside','avoid','important')
+  if(inset+b.width>col)e.style.setProperty('max-width',col-inset+'px')
+  if(b.height>h||(b.height===h&&b.width>col)){
+   e.style.setProperty('max-height','100vh','important')
+   if(!flow)e.style.setProperty('break-before','column','important')
+  }
+ })
+}
+function show(n){
+ page=Math.max(0,Math.min(total-1,n))
+ win.scrollTo(page*step,0)
+ report()
+}
+// Chapters count by their text length once the host has measured them.
+function setWeights(data){weights=data;report()}
+function percent(){
+ const fraction=limit>0?Math.min(1,Math.max(0,(flow?win.scrollY:win.scrollX)/limit)):1
+ const sum=weights.reduce((a,b)=>a+b,0)
+ if(!sum)return 100*(idx+fraction)/book.paths.length
+ return 100*(weights.slice(0,idx).reduce((a,b)=>a+b,0)+weights[idx]*fraction)/sum
+}
+function report(){
+ if(busy)return
+ if(weights)$('progress').textContent=Math.round(percent())+'%'
+ send('position',{place:place(),size:s.size,dark:s.dark,serif:s.serif})
+}
+function turn(d){
+ if(busy)return
+ if(flow){
+  if(d>0?win.scrollY+frame.clientHeight<doc.documentElement.scrollHeight-1:win.scrollY>0){win.scrollBy(0,d*frame.clientHeight*.92);return}
+ }else if(page+d>=0&&page+d<total){show(page+d);return}
+ go(idx+d,d<0?-1:0)
+}
+let wheelUntil=0
+function wheel(e){
+ if(flow)return
+ e.preventDefault()
+ if(Date.now()<wheelUntil||!e.deltaY)return
+ wheelUntil=Date.now()+190;turn(Math.sign(e.deltaY))
+}
+function toggle(e){
+ e?.preventDefault()
+ if(busy)return
+ if(menu.hidden)controls();else close()
+}
+function close(){
+ clearInterval(clock);menu.hidden=true;menu.replaceChildren();frame.focus()
+}
+function key(e){
+ if(busy)return
+ if(e.ctrlKey&&['+','=','-'].includes(e.key)){e.preventDefault();resize(s.size+(e.key==='-'?-2:2));return}
+ if(e.ctrlKey&&e.key.toLowerCase()==='f'){e.preventDefault();search();return}
+ if(e.key==='F11'){e.preventDefault();fullscreen();return}
+ if(e.key==='Escape'){toggle(e);return}
+ if(!menu.hidden)return
+ if(['ArrowRight','ArrowDown','PageDown',' ','ArrowUp','PageUp','ArrowLeft'].includes(e.key)){
+ e.preventDefault();turn(['ArrowLeft','ArrowUp','PageUp'].includes(e.key)||e.shiftKey?-1:1)
+ }
+}
+document.onkeydown=key;document.oncontextmenu=toggle
+document.querySelector('header').onclick=document.querySelector('footer').onclick=toggle
+menu.onclick=e=>{if(e.target===menu)close()}
+function leave(){trail.push(place());ahead=[]}
+function visit(i,offset=0,id='',needle=''){leave();close();go(i,offset,id,needle)}
+function retrace(from,to){const p=from.pop();if(p){to.push(place());close();go(p.index,p.offset)}else close()}
+function el(tag,...kids){const e=document.createElement(tag);e.append(...kids);return e}
+function icon(name){
+ const ns='http://www.w3.org/2000/svg',e=document.createElementNS(ns,'svg'),u=document.createElementNS(ns,'use')
+ u.setAttribute('href','#icon-'+name);e.append(u);return e
+}
+function open(...kids){clearInterval(clock);menu.replaceChildren(...kids);menu.hidden=false;menu.scrollTop=0;menu.focus()}
+const time=()=>new Intl.DateTimeFormat(undefined,{hour:'numeric',minute:'numeric'}).format(new Date())
+function controls(){
+ const act=(label,tip,mark,run)=>{const e=el('li',mark==='Aa'?el('span','Aa'):icon(mark),label);e.title=tip;e.onclick=run;return e}
+ const now=el('div',time()),shut=el('div',icon('close'),'\u00a0Close')
+ shut.className='close';shut.title='Close the viewer controls';shut.onclick=close
+ const top=el('div',el('div',el('b',book.title),now),
+  el('ul',act('Back','Go back','arrow-left',()=>retrace(trail,ahead)),act('Forward','Go forward','arrow-right',()=>retrace(ahead,trail))),
+  el('ul',act('Search','Search for text in this book','search',search),act('Go to','Go to a specific location in the book','chevron-right',locations)),
+  el('ul',act('Open book','Open a book','book',()=>{close();send('open')}),act('Reload','Reload this book from the computer','refresh',()=>send('reload'))),
+  el('ul',act('Table of Contents','Browse the Table of Contents','toc',contents)),
+  el('ul',act('Bookmarks','Browse all bookmarks','bookmark',()=>showMarks(marks))),
+  el('ul',act('Font size','Change text size','Aa',sizes),act('Preferences','Configure the reader','cogs',preferences)),
+  el('ul',act(full?'Exit full screen':'Enter full screen','Toggle full screen mode','full-screen',()=>{close();fullscreen()})),
+  el('ul',act('Quit','Close the reader','remove',()=>send('quit'))))
+ top.id='top'
+ const foot=el('div',shut,el('div',weights?Math.round(percent())+'%':''));foot.id='foot'
+ open(top,foot);clock=setInterval(()=>now.textContent=time(),1000)
+}
+function fullscreen(){full=!full;send('fullscreen',{on:full})}
+function panel(name){
+ const back=el('a',icon('close')),bar=el('div',el('div',back,el('span',name))),list=el('div',el('ul'))
+ back.onclick=controls;bar.className='bar';list.className='list';open(bar,list);return list
+}
+function entry(list,label,action,note='',mark=''){
+ const lead=el('span',...(mark?[icon(mark)]:[]),'\u00a0'),e=el('div',lead,label)
+ if(note)e.append(el('small',note))
+ e.onclick=action;list.querySelector('ul').append(el('li',e))
+}
+function row(list,...kids){const e=el('div',...kids);e.className='row';list.prepend(e)}
+const chapter=i=>book.toc.find(t=>t[1]===i)?.[0]||'Section '+(i+1)
+function locations(){
+ const list=panel('Go to…'),last=book.paths.length-1
+ if(idx<last)entry(list,'Next section',()=>visit(idx+1),chapter(idx+1),'caret-right')
+ if(idx>0)entry(list,'Previous section',()=>visit(idx-1),chapter(idx-1))
+ entry(list,'Book start',()=>visit(0))
+ entry(list,'Book end',()=>visit(last,-1))
+ if(last){
+  const slider=el('input'),label=el('span','Section '+(idx+1)+' of '+(last+1)),e=el('div',label,slider)
+  slider.type='range';slider.max=last;slider.value=idx;e.className='row'
+  slider.oninput=()=>label.textContent='Section '+(+slider.value+1)+' of '+(last+1)
+  slider.onchange=()=>visit(+slider.value)
+  list.append(e)
+ }
+}
+function contents(){
+ const list=panel('Table of Contents')
+ for(const [name,i,id] of book.toc)entry(list,name,()=>visit(i,0,id),'',i===idx?'caret-right':'')
+}
+function preferences(){
+ const list=panel('Preferences')
+ entry(list,'Color scheme',()=>{s.dark=!s.dark;reflow().then(preferences)},s.dark?'Black':'White')
+ entry(list,'Default font',()=>{s.serif=!s.serif;reflow().then(preferences)},s.serif?'Times New Roman':'Arial')
+ entry(list,'Page layout',async()=>{
+  if(busy)return
+  const offset=place().offset;busy=true;flow=!flow;await layout(offset);busy=false;report();preferences()
+ },flow?'Flow mode: text scrolls continuously':'Paged mode: text is split into screens')
+}
+function sizes(){
+ const presets=el('div'),range=el('input'),num=el('input'),sample=el('div','Sample to preview font size')
+ const pick=v=>{v=Math.max(8,Math.min(80,Math.round(+v)||s.size));range.value=num.value=v;sample.style.fontSize=v+'px';for(const e of presets.children)e.className=+e.title.split(' ')[0]===v?'current':''}
+ presets.id='presets'
+ for(const v of [10,12,14,16,18,20,22]){const e=el('span','Aa');e.title=v+' px';e.style.fontSize=v+'px';e.onclick=()=>pick(v);presets.append(e)}
+ range.type='range';num.type='number';for(const e of [range,num]){e.min=8;e.max=80}
+ range.style.flexGrow=4;range.oninput=()=>pick(range.value);num.onchange=()=>pick(num.value)
+ const line=el('div',range,el('span','\u00a0',num,'\u00a0px'));line.style.cssText='display:flex;margin-top:1rem'
+ sample.style.cssText='margin-top:1rem;min-height:60px;max-height:60px;overflow:hidden'
+ const ok=el('a','OK'),cancel=el('a','Cancel'),ends=el('div',ok,'\u00a0\u00a0',cancel)
+ ok.className=cancel.className='push';ok.style.cssText='font-size:larger;font-weight:bold';ends.style.cssText='margin-top:1rem;text-align:right'
+ ok.onclick=()=>{const v=+num.value;close();resize(v)};cancel.onclick=close
+ const outer=el('div',el('div',presets,line,sample,ends));outer.id='sizes'
+ outer.onclick=e=>{if(e.target===outer)close()}
+ open(outer);pick(s.size)
+}
+function search(){
+ const list=panel('Search'),input=el('input')
+ input.placeholder='Search this book and press Enter';input.value=query
+ input.onkeydown=e=>{if(e.key==='Enter'&&input.value.trim()){query=input.value.trim();list.querySelector('ul').replaceChildren();entry(list,'Searching…',()=>{});send('search',{query})}}
+ row(list,input);input.focus();input.select();return list
+}
+function results(hits){
+ const list=search()
+ if(!hits.length)entry(list,'No matches',()=>{})
+ for(const [i,t] of hits)entry(list,t,()=>visit(i,0,'',query),chapter(i))
+}
+function showMarks(data){
+ marks=data
+ const list=panel('Bookmarks')
+ entry(list,'Bookmark this page',()=>send('mark'))
+ marks.forEach((m,i)=>{
+  entry(list,chapter(m.place.index),()=>visit(m.place.index,m.place.offset))
+  const note=el('textarea'),drop=el('a','Remove'),e=el('div',note,drop)
+  note.placeholder='Add a note';note.value=m.note;drop.className='push';e.className='row'
+  note.oninput=()=>{m.note=note.value;send('note',{i,note:m.note})}
+  drop.onclick=()=>send('remove',{i})
+  list.querySelector('ul').append(e)
+ })
+}
+async function reflow(){
+ if(busy||!doc)return
+ const fraction=place().offset/frame.clientHeight/total
+ busy=true;await layout(0)
+ if(flow)win.scrollTo(0,fraction*total*frame.clientHeight)
+ else show(Math.round(fraction*total))
+ busy=false;report()
+}
+async function resize(size){
+ size=Math.max(8,Math.min(80,size))
+ if(busy||size===s.size)return
+ s.size=size;await fonts();await reflow()
+}
+// Borders shrink to whole device pixels; keep the space calibre gives them.
+let lost=0
+function hair(){
+ const e=el('div');e.style.cssText='position:absolute;border-top:1px solid';document.body.append(e)
+ lost=1-e.getBoundingClientRect().height;root.style.setProperty('--hair',lost+'px');e.remove()
+}
+function rules(){
+ if(lost)for(const e of doc.querySelectorAll('hr')){
+  const c=win.getComputedStyle(e)
+  const pads=['top','right','bottom','left'].map(k=>parseFloat(c['padding-'+k])+(Math.abs(parseFloat(c['border-'+k+'-width'])+lost-1)<.01?lost:0)+'px')
+  e.style.padding=pads.join(' ')
+ }
+}
+hair()
+onresize=()=>{hair();clearTimeout(timer);timer=setTimeout(reflow,90)}
+send('ready')
+</script>
