@@ -144,6 +144,8 @@ python benchmark.py
 python benchmark.py "D:\Books\Example.epub"
 ~~~
 
+The library window follows the Windows app theme. Set LEAF_THEME to `light` or `dark` to override it.
+
 The optional Python script needs Calibre on PATH. It opens and closes benchmark windows and writes temporary files. Library timings start in Rust main and end after updating the list window. Reader timings end during the second native UI update. Preloaded timings begin when the waiting process receives the path and include graphics initialization. These are application milestones, not physical screen measurements. Conversion comparisons include launching each executable. OS disk caches are not flushed.
 
 This is a Windows GUI executable. Use subprocess.run with capture_output=True or Start-Process -Wait to wait for completion. **--scan** checks the first spine resource of each EPUB. **--scan-reader** opens each library format and checks the first section, including image decoding and PDF rasterization. Both report failures by database ID. Neither verifies later pages or writes reading state.

@@ -65,12 +65,42 @@ pub(super) unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM)
             layout(h, width, height);
             0
         }
+        WM_ERASEBKGND => 1,
+        WM_PAINT => {
+            paint_window(h);
+            0
+        }
+        WM_DPICHANGED => {
+            let old = dpi();
+            let fonts = set_dpi(w as u32 & 65535);
+            for id in 1..=21 {
+                let face = if matches!(id, 12 | 21) { SMALL } else { UI };
+                SendMessageW(GetDlgItem(h, id), WM_SETFONT, font(face) as usize, 0);
+            }
+            delete_fonts(fonts);
+            size_lists(h, Some(old));
+            let r = &*(l as *const RECT);
+            SetWindowPos(
+                h,
+                null_mut(),
+                r.left,
+                r.top,
+                r.right - r.left,
+                r.bottom - r.top,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+            PostMessageW(h, ACTION, ACT_DPI, 0);
+            0
+        }
         WM_GETMINMAXINFO => {
-            (*(l as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: 560, y: 410 };
+            (*(l as *mut MINMAXINFO)).ptMinTrackSize = POINT {
+                x: px(560),
+                y: px(410),
+            };
             0
         }
         WM_MEASUREITEM => {
-            (*(l as *mut MEASUREITEMSTRUCT)).itemHeight = 25;
+            (*(l as *mut MEASUREITEMSTRUCT)).itemHeight = px(30) as u32;
             1
         }
         WM_DRAWITEM => {
@@ -83,13 +113,20 @@ pub(super) unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM)
         WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => {
             let dc = w as HDC;
             let color = if m == WM_CTLCOLOREDIT { paper() } else { bg() };
-            SetTextColor(dc, ink());
+            let status = m == WM_CTLCOLORSTATIC;
+            SetTextColor(dc, if status { muted() } else { ink() });
             SetBkColor(dc, color);
             SetDCBrushColor(dc, color);
             GetStockObject(DC_BRUSH) as isize
         }
         WM_COMMAND => {
             let id = w & 65535;
+            if id == 10 && matches!((w >> 16) as u32, EN_SETFOCUS | EN_KILLFOCUS) {
+                InvalidateRect(h, null(), 0);
+            }
+            if id == 10 && w >> 16 == EN_CHANGE as usize {
+                InvalidateRect(GetDlgItem(h, 15), null(), 0);
+            }
             if match id {
                 10 => w >> 16 == EN_CHANGE as usize,
                 17 => w >> 16 == LBN_SELCHANGE as usize,
@@ -110,30 +147,15 @@ pub(super) unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM)
                         PostMessageW(h, ACTION, ACT_CONTEXT_MENU, 0);
                     }
                     NM_CUSTOMDRAW => {
-                        let d = &mut *(l as *mut NMLVCUSTOMDRAW);
+                        let d = &*(l as *const NMLVCUSTOMDRAW);
                         match d.nmcd.dwDrawStage {
                             CDDS_PREPAINT => return CDRF_NOTIFYITEMDRAW as isize,
                             CDDS_ITEMPREPAINT => {
-                                d.clrTextBk = if d.nmcd.dwItemSpec % 2 == 0 {
-                                    paper()
-                                } else if dark() {
-                                    0x2c2c2c
-                                } else {
-                                    0xf5f5f5
-                                };
-                                d.clrText = ink();
-                                if SendMessageW(
-                                    hdr.hwndFrom,
-                                    LVM_GETITEMSTATE,
-                                    d.nmcd.dwItemSpec,
-                                    LVIS_SELECTED as _,
-                                ) != 0
-                                {
-                                    d.nmcd.uItemState &= !CDIS_SELECTED;
-                                    d.clrTextBk = 0x91572c;
-                                    d.clrText = 0xffffff;
+                                let state = GetWindowLongPtrW(h, GWLP_USERDATA) as *const State;
+                                if !state.is_null() {
+                                    draw_row(hdr.hwndFrom, d.nmcd.hdc, d.nmcd.dwItemSpec, &*state);
                                 }
-                                return CDRF_NEWFONT as isize;
+                                return CDRF_SKIPDEFAULT as isize;
                             }
                             _ => {}
                         }
@@ -158,26 +180,7 @@ pub(super) unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM)
                         let state = &*state;
                         if let Some(&idx) = state.indices.get(item.iItem as usize) {
                             let r = &state.rows[idx];
-                            let owned;
-                            let s: &str = match item.iSubItem {
-                                0 => &r.title,
-                                1 => &r.author,
-                                2 => &r.timestamp,
-                                3 => {
-                                    if r.size > 0 {
-                                        owned = format!("{:.2}", r.size as f64 / 1_048_576.0);
-                                        &owned
-                                    } else {
-                                        ""
-                                    }
-                                }
-                                4 => library::format_rating(r.rating),
-                                5 => &r.tags,
-                                6 => &r.series_display,
-                                7 => &r.publisher,
-                                8 => &r.pubdate,
-                                _ => &r.formats_display,
-                            };
+                            let s = cell(r, item.iSubItem as usize);
                             let out = std::slice::from_raw_parts_mut(
                                 item.pszText,
                                 item.cchTextMax as usize,

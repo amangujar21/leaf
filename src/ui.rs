@@ -28,6 +28,7 @@ use windows_sys::{
         System::LibraryLoader::GetModuleHandleW,
         UI::{
             Controls::{Dialogs::*, *},
+            HiDpi::{GetDpiForSystem, GetDpiForWindow},
             Input::KeyboardAndMouse::*,
             Shell::*,
             WindowsAndMessaging::*,
@@ -70,6 +71,7 @@ const ACT_OPEN_FOLDER: usize = 25;
 const ACT_JOB_MSG: usize = 30;
 const ACT_JOB_REFRESH: usize = 31;
 const ACT_DROPFILES: usize = 32;
+const ACT_DPI: usize = 33;
 
 const CONVERT_FORMATS: &[&str] = &["epub", "pdf", "azw3", "mobi", "docx", "txt"];
 
@@ -332,6 +334,10 @@ unsafe fn append_item(menu: HMENU, id: usize, label: &str, flags: u32) {
 pub fn run(start: Instant, test: bool) -> Result<()> {
     unsafe {
         InitCommonControls();
+        if dark() {
+            enable_dark_controls();
+        }
+        set_dpi(GetDpiForSystem());
         let instance = GetModuleHandleW(null());
         let class = WNDCLASSW {
             lpfnWndProc: Some(proc),
@@ -350,8 +356,8 @@ pub fn run(start: Instant, test: bool) -> Result<()> {
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
-            1360.min(GetSystemMetrics(SM_CXSCREEN)),
-            730.min(GetSystemMetrics(SM_CYSCREEN) - 48),
+            px(1360).min(GetSystemMetrics(SM_CXSCREEN)),
+            px(730).min(GetSystemMetrics(SM_CYSCREEN) - px(48)),
             null_mut(),
             null_mut(),
             instance,
@@ -360,7 +366,8 @@ pub fn run(start: Instant, test: bool) -> Result<()> {
         ensure!(!h.is_null(), "Cannot create library");
         DragAcceptFiles(h, 1);
 
-        let font = CreateFontW(-15, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, w!("Segoe UI"));
+        // The window may have opened on a display with a different scale.
+        delete_fonts(set_dpi(GetDpiForWindow(h)));
         let child = |id: usize, cls, label: &str, style, x, width| {
             let c = CreateWindowExW(
                 0,
@@ -376,7 +383,11 @@ pub fn run(start: Instant, test: bool) -> Result<()> {
                 instance,
                 null(),
             );
-            SendMessageW(c, WM_SETFONT, font as usize, 1);
+            let face = if matches!(id, 12 | 21) { SMALL } else { UI };
+            SendMessageW(c, WM_SETFONT, font(face) as usize, 1);
+            if !matches!(id, 10 | 11 | 12 | 19 | 21) {
+                SetWindowSubclass(c, Some(hover_proc), id, 0);
+            }
             c
         };
         if dark() {
@@ -401,27 +412,29 @@ pub fn run(start: Instant, test: bool) -> Result<()> {
             0,
             0,
         );
+        if dark() {
+            SetWindowTheme(GetDlgItem(h, 17), w!("DarkMode_Explorer"), null());
+        }
         // SS_OWNERDRAW (13) | SS_NOTIFY (0x100) so clicking details opens book folder
         child(19, w!("STATIC"), "", 13 | 0x100, 0, 0);
-        child(21, w!("STATIC"), "Jobs: 0", 0, 0, 0);
-        let search = child(10, w!("EDIT"), "", WS_BORDER | ES_AUTOHSCROLL as u32, 0, 0);
+        child(21, w!("STATIC"), "Jobs: 0", 2, 0, 0); // SS_RIGHT
+        let search = child(10, w!("EDIT"), "", ES_AUTOHSCROLL as u32, 0, 0);
         SendMessageW(
             search,
             EM_SETCUEBANNER,
             1,
-            w!(" Search (e.g. author:tolkien tag:fantasy rating:>=4 format:epub -series:false)")
+            w!("Search (e.g. author:tolkien tag:fantasy rating:>=4 format:epub -series:false)")
                 as isize,
         );
         let list = child(
             11,
             WC_LISTVIEWW,
             "",
-            WS_BORDER | LVS_REPORT | LVS_OWNERDATA | LVS_SHOWSELALWAYS,
+            LVS_REPORT | LVS_OWNERDATA | LVS_SHOWSELALWAYS,
             0,
             0,
         );
         if dark() {
-            SetWindowSubclass(list, Some(list_proc), 1, 0);
             SetWindowTheme(list, w!("DarkMode_Explorer"), null());
             SetWindowTheme(
                 SendMessageW(list, LVM_GETHEADER, 0, 0) as _,
@@ -429,6 +442,10 @@ pub fn run(start: Instant, test: bool) -> Result<()> {
                 null(),
             );
         }
+        SetWindowSubclass(list, Some(list_proc), 1, 0);
+        let header = SendMessageW(list, LVM_GETHEADER, 0, 0) as HWND;
+        SetWindowSubclass(header, Some(header_proc), 1, 0);
+        size_lists(h, None);
         SendMessageW(list, LVM_SETBKCOLOR, 0, paper() as _);
         SendMessageW(list, LVM_SETTEXTBKCOLOR, 0, paper() as _);
         SendMessageW(list, LVM_SETTEXTCOLOR, 0, ink() as _);
@@ -443,7 +460,7 @@ pub fn run(start: Instant, test: bool) -> Result<()> {
             let mut label = wide(label);
             let col = LVCOLUMNW {
                 mask: LVCF_WIDTH | LVCF_TEXT,
-                cx: *width,
+                cx: px(*width),
                 pszText: label.as_mut_ptr(),
                 ..Default::default()
             };
@@ -455,11 +472,7 @@ pub fn run(start: Instant, test: bool) -> Result<()> {
             sort: 2, // Date descending by default (like Calibre!)
             desc: true,
             jobs: 0,
-            icons: TOOLS
-                .iter()
-                .map(|t| Picture::new(t.2, 40, 40, bg()))
-                .chain(GROUPS.iter().map(|t| Picture::new(t.1, 19, 19, bg())))
-                .collect(),
+            icons: load_icons(),
             selected: None,
             cover: None,
             facets: Default::default(),
@@ -473,10 +486,10 @@ pub fn run(start: Instant, test: bool) -> Result<()> {
             SetWindowTextW(status, wide(s).as_ptr());
         };
         set_status("Loading library…");
-        ShowWindow(h, if test { SW_SHOW } else { SW_SHOWMAXIMIZED });
         let mut rect = RECT::default();
         GetClientRect(h, &mut rect);
         SendMessageW(h, WM_SIZE, 0, (rect.right | (rect.bottom << 16)) as isize);
+        ShowWindow(h, if test { SW_SHOW } else { SW_SHOWMAXIMIZED });
         UpdateWindow(h);
         SetFocus(search);
         let (tx, rx) = std::sync::mpsc::channel::<String>();
@@ -494,7 +507,7 @@ pub fn run(start: Instant, test: bool) -> Result<()> {
                     .ok()
                     .filter(|m| m.len() < 32_000_000)
                     .and_then(|_| std::fs::read(&path).ok())
-                    .and_then(|bytes| Picture::new(&bytes, 230, 300, bg()));
+                    .and_then(|bytes| Picture::new(&bytes, px(240) as u32, px(320) as u32));
                 if covers.send((path, pic)).is_err() {
                     break;
                 }
@@ -559,6 +572,13 @@ pub fn run(start: Instant, test: bool) -> Result<()> {
                             }
                             InvalidateRect(GetDlgItem(h, 19), null(), 1);
                         }
+                    }
+                    ACT_DPI => {
+                        state.icons = load_icons();
+                        if let Some(i) = state.selected {
+                            let _ = requests.send(state.rows[i].cover_path());
+                        }
+                        RedrawWindow(h, null(), null_mut(), RDW_INVALIDATE | RDW_ALLCHILDREN);
                     }
                     ACT_COVER_READY => {
                         if let Ok((path, pic)) = images.try_recv()
@@ -827,7 +847,7 @@ pub fn run(start: Instant, test: bool) -> Result<()> {
                             .map(|u| format!("   Server: {u}"))
                             .unwrap_or_default();
                         set_status(&format!(
-                            "{} of {} books   {}{srv_tag}",
+                            "{} of {} books  ·  {}{srv_tag}",
                             state.indices.len(),
                             state.rows.len(),
                             loaded_root.as_deref().unwrap_or(Path::new("")).display()
@@ -933,7 +953,6 @@ pub fn run(start: Instant, test: bool) -> Result<()> {
         if let Some(srv) = server.take() {
             srv.stop();
         }
-        DeleteObject(font);
     }
     Ok(())
 }
