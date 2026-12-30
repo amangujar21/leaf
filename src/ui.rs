@@ -72,6 +72,8 @@ const ACT_JOB_MSG: usize = 30;
 const ACT_JOB_REFRESH: usize = 31;
 const ACT_DROPFILES: usize = 32;
 const ACT_DPI: usize = 33;
+const ACT_PREPARE: usize = 34;
+const TIMER_PREPARE: usize = 1;
 
 const CONVERT_FORMATS: &[&str] = &["epub", "pdf", "azw3", "mobi", "docx", "txt"];
 
@@ -264,7 +266,7 @@ fn prepare() -> Option<Pipe> {
     });
     Some(pipe)
 }
-fn open(p: &Path, ready: &mut Option<Pipe>) -> Result<()> {
+fn open(h: HWND, p: &Path, ready: &mut Option<Pipe>) -> Result<()> {
     use std::io::Write;
     if !matches!(crate::ext(p).as_str(), "pdf" | "cbz")
         && let Some(mut pipe) = ready.take()
@@ -273,7 +275,9 @@ fn open(p: &Path, ready: &mut Option<Pipe>) -> Result<()> {
         // foreground permission before waking it, not when preloading it.
         unsafe { AllowSetForegroundWindow(pipe.pid) };
         let sent = writeln!(pipe.input, "{}", serde_json::to_string(p)?).is_ok();
-        *ready = prepare();
+        // Defer spawning the replacement --ready process so it cannot contend
+        // with the reader's foreground activation.
+        unsafe { SetTimer(h, TIMER_PREPARE, 1500, None) };
         if sent {
             return Ok(());
         }
@@ -580,6 +584,11 @@ pub fn run(start: Instant, test: bool) -> Result<()> {
                         }
                         RedrawWindow(h, null(), null_mut(), RDW_INVALIDATE | RDW_ALLCHILDREN);
                     }
+                    ACT_PREPARE => {
+                        if !test && ready.is_none() {
+                            ready = prepare();
+                        }
+                    }
                     ACT_COVER_READY => {
                         if let Ok((path, pic)) = images.try_recv()
                             && state
@@ -602,7 +611,7 @@ pub fn run(start: Instant, test: bool) -> Result<()> {
                     }
                     ACT_OPEN_FILE => {
                         if let Some(p) = choose(h, None, false)
-                            && let Err(e) = open(&p, &mut ready)
+                            && let Err(e) = open(h, &p, &mut ready)
                         {
                             message(&e.to_string())
                         }
@@ -707,7 +716,7 @@ pub fn run(start: Instant, test: bool) -> Result<()> {
                             continue;
                         };
                         if msg.wParam == ACT_VIEW {
-                            if let Err(e) = open(&p, &mut ready) {
+                            if let Err(e) = open(h, &p, &mut ready) {
                                 message(&e.to_string())
                             }
                         } else {
@@ -886,7 +895,7 @@ pub fn run(start: Instant, test: bool) -> Result<()> {
                 } else if in_search && vk == VK_RETURN {
                     if let Some(&i) = state.indices.first()
                         && let Some(p) = state.rows[i].primary_path()
-                        && let Err(e) = open(p, &mut ready)
+                        && let Err(e) = open(h, p, &mut ready)
                     {
                         message(&e.to_string())
                     }

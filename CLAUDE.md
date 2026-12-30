@@ -12,7 +12,7 @@ cargo test --release calibre_reads_native_import -- --ignored   # needs calibred
 python benchmark.py                 # times .\Leaf.exe against calibre
 ```
 
-- `Leaf.exe` in the project root is the copy the user runs. It is git-ignored. Copy the release build over it after a change. If it is running, move the old file aside first.
+- **Mandatory:** `Leaf.exe` in the project root is the copy the user runs (git-ignored). After EVERY code change, build the release binary (`cargo build --release --locked`) and copy `target\release\leaf.exe` over `.\Leaf.exe` before finishing. If `Leaf.exe` is running, move the old file aside first. Never leave a stale `Leaf.exe` in the project folder.
 - Leaf is a GUI executable, so a shell may not wait for it. Capture its output to see messages.
 - `--bench-reader BOOK` opens a book, prints the render time and exits without saving reading state. Set `LEAF_NO_PRELOAD=1` to stop the library starting a waiting reader.
 
@@ -52,6 +52,7 @@ The WebView2 reader is meant to match calibre's own viewer pixel for pixel (comp
 
 1. Bump `version` in `Cargo.toml`, build once to update `Cargo.lock`, and run the tests.
 2. Run `.\release.ps1`. Do not publish the ordinary build: it needs the Visual C++ runtime and contains the builder's Windows user name.
-3. Commit, push, then create a `vX.Y.Z` GitHub release with the executable attached as `Leaf.exe`.
+3. Copy `target\dist\release\leaf.exe` over `.\Leaf.exe` in the project root.
+4. Commit, push, then create a `vX.Y.Z` GitHub release with the executable attached as `Leaf.exe`.
 
 This repository is public and licensed GPL-3.0 because it uses calibre's icons and styling. Do not commit books, library data, personal paths or screenshots of a real library.

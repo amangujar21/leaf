@@ -868,10 +868,14 @@ pub fn run(path: Option<&Path>, mut start: Instant, test: bool) -> Result<()> {
     // A preloaded WebView owns a Windows event loop. Keep fixed-layout
     // rendering in a fresh process if a pipe client sends it a PDF or comic.
     if engine.is_some() && !reflows(&path) {
-        let status = std::process::Command::new(std::env::current_exe()?)
+        let mut child = std::process::Command::new(std::env::current_exe()?)
             .arg(if test { "--bench-reader" } else { "open" })
             .arg(&path)
-            .status()?;
+            .spawn()?;
+        unsafe {
+            windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(child.id());
+        }
+        let status = child.wait()?;
         anyhow::ensure!(status.success(), "Fixed-layout reader failed");
         return Ok(());
     }
@@ -953,7 +957,6 @@ pub fn run(path: Option<&Path>, mut start: Instant, test: bool) -> Result<()> {
                 eframe::icon_data::from_png_bytes(include_bytes!("../assets/viewer.png")).unwrap(),
             )
             .with_inner_size([1050., 680.])
-            .with_active(true)
             .with_maximized(true)
             .with_min_inner_size([500., 350.]),
         ..Default::default()

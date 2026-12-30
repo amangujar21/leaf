@@ -305,7 +305,7 @@ impl Commands<'_> {
         match cmd {
             1 => {
                 if let Some(p) = book.primary_path()
-                    && let Err(e) = open(p, ready)
+                    && let Err(e) = open(h, p, ready)
                 {
                     message(&e.to_string());
                 }
@@ -350,7 +350,7 @@ impl Commands<'_> {
             }
             c if (300..400).contains(&c) => {
                 if let Some(f) = book.formats.get(c - 300)
-                    && let Err(e) = open(&f.path, ready)
+                    && let Err(e) = open(h, &f.path, ready)
                 {
                     message(&e.to_string());
                 }

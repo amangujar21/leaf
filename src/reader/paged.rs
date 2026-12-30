@@ -10,7 +10,14 @@ use tao::{
 };
 use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
 use windows_core::HSTRING;
-use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SetForegroundWindow};
+use windows_sys::Win32::{
+    Foundation::HWND,
+    System::Threading::{AttachThreadInput, GetCurrentThreadId},
+    UI::WindowsAndMessaging::{
+        AllowSetForegroundWindow, BringWindowToTop, GetClassNameW, GetForegroundWindow,
+        GetWindowThreadProcessId, SetForegroundWindow,
+    },
+};
 use wry::{WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows, http::Response};
 
 pub struct Engine {
@@ -170,6 +177,36 @@ fn font_size(view: &WebView, proxy: EventLoopProxy<String>, size: f32) {
         true,
     );
 }
+unsafe fn activate_window(hwnd: HWND) -> bool {
+    if unsafe { SetForegroundWindow(hwnd) } != 0 {
+        return true;
+    }
+    // If the Library window still owns foreground (e.g. trailing mouse-up or
+    // key-up arrived after AllowSetForegroundWindow), attach to its input queue
+    // briefly so the handoff completes without stealing focus from other apps.
+    let fg = unsafe { GetForegroundWindow() };
+    if fg.is_null() || fg == hwnd {
+        return fg == hwnd;
+    }
+    let mut class = [0u16; 32];
+    let len = unsafe { GetClassNameW(fg, class.as_mut_ptr(), class.len() as i32) } as usize;
+    if len == 0 || String::from_utf16_lossy(&class[..len]) != "LeafLibrary" {
+        return false;
+    }
+    let cur_tid = unsafe { GetCurrentThreadId() };
+    let fg_tid = unsafe { GetWindowThreadProcessId(fg, std::ptr::null_mut()) };
+    if fg_tid != 0 && fg_tid != cur_tid {
+        let attached = unsafe { AttachThreadInput(cur_tid, fg_tid, 1) } != 0;
+        let _ = unsafe { BringWindowToTop(hwnd) };
+        let ok = unsafe { SetForegroundWindow(hwnd) != 0 || GetForegroundWindow() == hwnd };
+        if attached {
+            let _ = unsafe { AttachThreadInput(cur_tid, fg_tid, 0) };
+        }
+        return ok;
+    }
+    false
+}
+
 impl Engine {
     pub fn new() -> Result<Self> {
         let events = EventLoopBuilder::<String>::with_user_event().build();
@@ -178,10 +215,11 @@ impl Engine {
             .thumbnail(64, 64)
             .into_rgba8();
         let icon = Icon::from_rgba(img.to_vec(), img.width(), img.height())?;
+        // Keep the preloaded window unmaximized until shown; tao calls
+        // ShowWindow(SW_MAXIMIZE) before hiding when with_maximized(true) is set.
         let window = WindowBuilder::new()
             .with_visible(false)
             .with_window_icon(Some(icon))
-            .with_maximized(true)
             .build(&events)?;
         let book = Rc::new(RefCell::new(None::<Publication>));
         let store = book.clone();
@@ -191,6 +229,7 @@ impl Engine {
             .join("Leaf/WebView2-contrast");
         let mut context = wry::WebContext::new(Some(cache));
         let view = WebViewBuilder::new_with_web_context(&mut context)
+            .with_focused(false)
             .with_background_color((0, 0, 0, 255))
             // Keep wry's own flags. The contrast matches the weight of calibre's text.
             .with_additional_browser_args(concat!(
@@ -262,6 +301,13 @@ impl Engine {
         };
         self.window
             .set_title(&format!("{} — E-book viewer — Leaf", book.title));
+        let hwnd = self.window.hwnd() as HWND;
+        self.window.set_maximized(true);
+        self.window.set_visible(true);
+        let mut activated = unsafe { activate_window(hwnd) };
+        if activated {
+            let _ = self.view.focus();
+        }
         let images: Vec<usize> = match &book.source {
             Source::Epub(b) => paths
                 .iter()
@@ -309,11 +355,12 @@ impl Engine {
                     match m["type"].as_str().unwrap_or_default() {
                         "ready" if !started => {
                             started = true;
-                            self.window.set_visible(true);
-                            self.window.set_maximized(true);
-                            // The host and its embedded WebView have separate focus.
-                            unsafe { SetForegroundWindow(self.window.hwnd() as _) };
-                            let _ = self.view.focus();
+                            if !activated {
+                                activated = unsafe { activate_window(hwnd) };
+                            }
+                            if unsafe { GetForegroundWindow() } == hwnd {
+                                let _ = self.view.focus();
+                            }
                             font_size(&self.view, proxy.clone(), state.size);
                             let proxy = proxy.clone();
                             let path = path.clone();
@@ -365,11 +412,14 @@ impl Engine {
                             }
                         }
                         "paint" => {
-                            // Don't reclaim focus if the user switched away during layout.
-                            if !painted
-                                && unsafe { GetForegroundWindow() } == self.window.hwnd() as _
-                            {
-                                let _ = self.view.focus();
+                            if !painted {
+                                if !activated {
+                                    activated = unsafe { activate_window(hwnd) };
+                                }
+                                // Don't reclaim focus if the user switched away during layout.
+                                if unsafe { GetForegroundWindow() } == hwnd {
+                                    let _ = self.view.focus();
+                                }
                             }
                             painted = true;
                             if test {
@@ -465,10 +515,11 @@ impl Engine {
             crate::device::close_reader(&path, &save, &mut state)?;
         }
         if let Some(next) = next {
-            std::process::Command::new(std::env::current_exe()?)
+            let child = std::process::Command::new(std::env::current_exe()?)
                 .arg("open")
                 .arg(next)
                 .spawn()?;
+            unsafe { AllowSetForegroundWindow(child.id()) };
         }
         Ok(())
     }

@@ -59,6 +59,13 @@ pub(super) unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM)
             PostMessageW(h, ACTION, ACT_DROPFILES, w as isize);
             0
         }
+        WM_TIMER => {
+            if w == TIMER_PREPARE {
+                KillTimer(h, TIMER_PREPARE);
+                PostMessageW(h, ACTION, ACT_PREPARE, 0);
+            }
+            0
+        }
         WM_SIZE => {
             let width = l as i32 & 65535;
             let height = (l >> 16) as i32 & 65535;
